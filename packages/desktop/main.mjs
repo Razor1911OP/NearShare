@@ -1,6 +1,6 @@
-import { app, BrowserWindow, Tray, Menu, dialog, nativeImage, utilityProcess, ipcMain, safeStorage } from "electron";
+import { app, BrowserWindow, Tray, Menu, dialog, nativeImage, utilityProcess, ipcMain, safeStorage, shell } from "electron";
 import updater from "electron-updater";
-import { mkdir, open, readFile, writeFile, rename, rm } from "node:fs/promises";
+import { mkdir, open, readFile, writeFile, rename, rm, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve, extname, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,6 +10,7 @@ import { createServer } from "node:http";
 import { createReadStream } from "node:fs";
 import { once } from "node:events";
 import { discoverHosts } from "./discovery.mjs";
+import { openHistory } from "./history.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const bundle = app.isPackaged ? join(process.resourcesPath, "ui") : join(root, "packages/ui/out");
@@ -20,6 +21,7 @@ let joinServer;
 let window;
 let tray;
 let quitting = false;
+let historyDatabase;
 
 async function start() {
   await mkdir(dirname(settings), { recursive: true });
@@ -57,6 +59,7 @@ async function start() {
     });
   });
   const origin = new URL(`http://127.0.0.1:${port}`).origin;
+  registerHistory(origin);
   ipcMain.handle("nearshare:role-info", (event) => {
     requireLocalWindow(event, origin);
     return { hosting: true, lastRole: "host" };
@@ -64,6 +67,21 @@ async function start() {
   ipcMain.handle("nearshare:stop-host", (event) => {
     requireLocalWindow(event, origin);
     return switchRole(config, "choose");
+  });
+  ipcMain.handle("nearshare:reveal-inbox", async (event, uploadId, relativePath) => {
+    requireLocalWindow(event, origin);
+    if (typeof uploadId !== "string" || typeof relativePath !== "string") throw new Error("Invalid inbox file.");
+    const response = await fetch(origin + "/api/history", {
+      headers: { Authorization: `Bearer ${adminToken}` }, redirect: "error", signal: AbortSignal.timeout(5000),
+    });
+    if (!response.ok) throw new Error("The host inbox is unavailable.");
+    const { uploads } = await response.json();
+    const upload = uploads.find((item) => item.uploadId === uploadId);
+    if (!upload?.files.some((file) => file.relativePath === relativePath)) throw new Error("This file is no longer available in the host inbox.");
+    const directory = await realpath(inbox);
+    const file = await realpath(resolve(directory, upload.folder, relativePath)).catch(() => "");
+    if (!file.startsWith(directory + sep)) throw new Error("This file is no longer available in the host inbox.");
+    shell.showItemInFolder(file);
   });
 
   window = new BrowserWindow({ width: 1280, height: 820, icon, show: false,
@@ -164,9 +182,25 @@ async function switchRole(config, mode) {
 }
 
 function requireLocalWindow(event, origin) {
-  if (!event.senderFrame || event.sender !== window?.webContents || new URL(event.senderFrame.url).origin !== origin) {
+  if (!event.senderFrame || event.senderFrame.parent || event.sender !== window?.webContents || new URL(event.senderFrame.url).origin !== origin) {
     throw new Error("NearShare can change roles only from its own window.");
   }
+}
+
+function registerHistory(origin) {
+  const store = () => historyDatabase ??= openHistory(join(app.getPath("userData"), "transfer-history.sqlite"));
+  ipcMain.handle("nearshare:history-read", (event) => {
+    requireLocalWindow(event, origin);
+    return store().read();
+  });
+  ipcMain.handle("nearshare:history-update", (event, update) => {
+    requireLocalWindow(event, origin);
+    const validKey = (key) => typeof key === "string" && key.length > 0 && key.length <= 256;
+    if (!Array.isArray(update?.puts) || !Array.isArray(update?.deletes) ||
+        !update.puts.every((row) => validKey(row?.key) && typeof row.value === "string" && row.value.length <= 2_000_000) ||
+        !update.deletes.every(validKey)) throw new Error("Invalid history update.");
+    store().update(update);
+  });
 }
 
 async function startClient(config) {
@@ -192,6 +226,7 @@ async function startClient(config) {
   joinServer.listen(0, "127.0.0.1");
   await once(joinServer, "listening");
   const origin = `http://127.0.0.1:${joinServer.address().port}`;
+  registerHistory(origin);
   const vault = join(app.getPath("userData"), "client-session.bin");
   const trusted = (event) => event.sender === window?.webContents && new URL(event.senderFrame.url).origin === origin;
   ipcMain.handle("nearshare:role-info", (event) => {
@@ -313,7 +348,7 @@ if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on("second-instance", () => { window?.show(); window?.focus(); });
   app.on("activate", () => window?.show());
-  app.on("before-quit", () => { quitting = true; host?.kill(); joinServer?.close(); });
+  app.on("before-quit", () => { quitting = true; host?.kill(); joinServer?.close(); historyDatabase?.close(); historyDatabase = undefined; });
   app.whenReady().then(start).catch((error) => {
     dialog.showErrorBox("NearShare could not start", error.message);
     app.quit();

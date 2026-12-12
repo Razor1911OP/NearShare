@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.0 preview
+
+- Added the Windows opening screen with explicit Join and Host choices, remembered roles, and a confirmation when ending an active session.
+- Added host discovery on desktop and Android. Each UDP announcement contains only the host name and port. Pairing still requires a valid code.
+- Added the protocol v2 specification and reference conformance checks. The Windows installer configures Private-profile LAN access, and the tray still exposes start on login.
+- Added searchable, per-device history, offline access, retention, resend and retry. Web uses IndexedDB. Windows and Android use local SQLite. Android can reopen files whose native document permissions are still present.
+- Limited client history, file notifications and downloads to files the client sent or was selected to receive. New completed records keep their transfer mode, start time and digest verification state across host restart.
+- Android, iOS and plain web remain Join-only. Native Android hosting, browser Lite hosting, iOS device verification and Android host battery measurements are pending.
+
 ## Appearance and workspace
 
 - Added Orange, Green, Cyan, Purple, Red, and Yellow accents with light, dark, and high-contrast modes.

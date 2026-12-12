@@ -8,7 +8,7 @@ import type { StagedFile } from "./upload";
 /** Wired by useTransport once a live socket exists. */
 export interface TransportBridge {
   send: (msg: Record<string, unknown>) => boolean;
-  upload: (staged: StagedFile[], targetId?: string, recoveryId?: string) => Promise<boolean>;
+  upload: (staged: StagedFile[], targetId?: string, recoveryId?: string, historyId?: string) => Promise<boolean>;
   syncClipboard: (value: string) => Promise<void>;
 }
 

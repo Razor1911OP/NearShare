@@ -8,6 +8,7 @@ declare global {
       stopHost(): Promise<void>;
       rememberJoin(): Promise<void>;
       discover(): Promise<DiscoveredHost[]>;
+      revealInbox(uploadId: string, relativePath: string): Promise<void>;
     };
   }
 }

@@ -5,6 +5,7 @@ import android.app.DownloadManager;
 import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.ParcelFileDescriptor;
 import android.provider.OpenableColumns;
 import android.provider.DocumentsContract;
 import androidx.activity.result.ActivityResult;
@@ -17,10 +18,12 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.ActivityCallback;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.io.RandomAccessFile;
+import java.io.EOFException;
+import java.nio.ByteBuffer;
 import java.security.MessageDigest;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
@@ -36,11 +39,12 @@ import java.util.concurrent.ExecutorService;
 
 @CapacitorPlugin(name = "NearShareFiles")
 public class ShareReceiver extends Plugin {
-    private final ConcurrentHashMap<String, File> files = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Source> files = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, DownloadSink> privateDownloads = new ConcurrentHashMap<>();
     private final ExecutorService io = Executors.newFixedThreadPool(4);
     private boolean closingDownloads;
     private record DownloadSink(Uri uri, OutputStream stream) {}
+    private record Source(File cached, Uri document, long size) {}
 
     @Override
     public void load() {
@@ -112,7 +116,51 @@ public class ShareReceiver extends Plugin {
 
     @PluginMethod
     public void chooseFolder(PluginCall call) {
-        startActivityForResult(call, new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), "folderChosen");
+        startActivityForResult(call, new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION), "folderChosen");
+    }
+
+    @PluginMethod
+    public void chooseFiles(PluginCall call) {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+            .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        startActivityForResult(call, intent, "filesChosen");
+    }
+
+    @ActivityCallback
+    private void filesChosen(PluginCall call, ActivityResult response) {
+        if (call == null) return;
+        Intent intent = response.getData();
+        if (response.getResultCode() != Activity.RESULT_OK || intent == null) { call.resolve(); return; }
+        ArrayList<Uri> picked = new ArrayList<>();
+        if (intent.getClipData() != null) {
+            for (int i = 0; i < intent.getClipData().getItemCount(); i++) picked.add(intent.getClipData().getItemAt(i).getUri());
+        } else if (intent.getData() != null) picked.add(intent.getData());
+        io.execute(() -> {
+            JSArray result = new JSArray();
+            try {
+                for (Uri uri : picked) {
+                    String name = documentName(uri);
+                    result.put(stageDocument(uri, name, getContext().getContentResolver().getType(uri), name,
+                        keepPermission(uri, call, intent)));
+                }
+                publishFiles(result);
+                call.resolve();
+            } catch (Exception error) {
+                discard(result);
+                call.reject("Could not read the selected files", error);
+            }
+        });
+    }
+
+    private boolean keepPermission(Uri uri, PluginCall call, Intent result) {
+        if (!Boolean.TRUE.equals(call.getBoolean("remember", false)) || (result.getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION) == 0) return false;
+        try {
+            getContext().getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            return true;
+        } catch (SecurityException error) { return false; }
     }
 
     @ActivityCallback
@@ -125,21 +173,20 @@ public class ShareReceiver extends Plugin {
         Uri tree = response.getData().getData();
         if (tree == null) { call.reject("Folder is unavailable"); return; }
         io.execute(() -> {
+            JSArray result = new JSArray();
             try {
                 String root = DocumentsContract.getTreeDocumentId(tree);
-                JSArray result = new JSArray();
-                walkFolder(tree, root, "", result);
-                JSObject event = new JSObject();
-                event.put("files", result);
-                notifyListeners("sharedFiles", event, true);
+                walkFolder(tree, root, "", result, keepPermission(tree, call, response.getData()));
+                publishFiles(result);
                 call.resolve();
             } catch (Exception error) {
+                discard(result);
                 call.reject("Could not read the selected folder", error);
             }
         });
     }
 
-    private void walkFolder(Uri tree, String folder, String path, JSArray result) throws Exception {
+    private void walkFolder(Uri tree, String folder, String path, JSArray result, boolean remembered) throws Exception {
         Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, folder);
         String[] columns = {"document_id", "_display_name", "mime_type"};
         try (Cursor cursor = getContext().getContentResolver().query(children, columns, null, null, null)) {
@@ -149,15 +196,83 @@ public class ShareReceiver extends Plugin {
                 String name = cursor.getString(1);
                 String mime = cursor.getString(2);
                 if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
-                    walkFolder(tree, id, path + name + "/", result);
+                    walkFolder(tree, id, path + name + "/", result, remembered);
                 } else {
                     Uri uri = DocumentsContract.buildDocumentUriUsingTree(tree, id);
-                    JSObject file = cache(uri, name, mime);
-                    file.put("relativePath", path + name);
-                    result.put(file);
+                    result.put(stageDocument(uri, name, mime, path + name, remembered));
                 }
             }
         }
+    }
+
+    @PluginMethod
+    public void reopenFiles(PluginCall call) {
+        io.execute(() -> {
+            JSArray staged = new JSArray();
+            try {
+                JSArray requested = call.getArray("files");
+                if (requested == null) throw new IllegalArgumentException("No files to reopen.");
+                for (int i = 0; i < requested.length(); i++) {
+                    JSONObject item = requested.getJSONObject(i);
+                    Uri uri = Uri.parse(item.getString("uri"));
+                    if (!"content".equals(uri.getScheme()) || !DocumentsContract.isDocumentUri(getContext(), uri)) {
+                        throw new IllegalArgumentException("File is no longer available.");
+                    }
+                    String name = documentName(uri);
+                    if (!name.equals(item.getString("name"))) throw new IllegalStateException("File name changed.");
+                    JSObject file = stageDocument(uri, name, getContext().getContentResolver().getType(uri), item.getString("relativePath"), true);
+                    staged.put(file);
+                    if (file.getLong("size") != item.getLong("bytes")) throw new IllegalStateException("File size changed.");
+                }
+                JSObject response = new JSObject();
+                response.put("files", staged);
+                call.resolve(response);
+            } catch (Exception error) {
+                discard(staged);
+                call.reject("The original file is no longer available. Select it again.", error);
+            }
+        });
+    }
+
+    private String documentName(Uri uri) {
+        try (Cursor cursor = getContext().getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst() && !cursor.isNull(0)) return cursor.getString(0);
+        }
+        throw new IllegalStateException("The document is unavailable.");
+    }
+
+    private JSObject stageDocument(Uri uri, String name, String type, String path, boolean remembered) throws Exception {
+        if (!"content".equals(uri.getScheme())) throw new IllegalArgumentException("Unsupported document source.");
+        JSObject record = null;
+        try (FileInputStream input = openDocument(uri)) {
+            long size = input.getChannel().size();
+            input.getChannel().position(0);
+            String id = UUID.randomUUID().toString();
+            files.put(id, new Source(null, uri, size));
+            record = describe(id, name, type, size);
+        } catch (java.io.IOException ignored) {
+            // Non-seekable providers need a private temporary copy for parallel chunk reads.
+        }
+        if (record == null) record = cache(uri, name, type);
+        record.put("relativePath", path);
+        if (remembered) record.put("uri", uri.toString());
+        return record;
+    }
+
+    private FileInputStream openDocument(Uri uri) throws java.io.FileNotFoundException {
+        ParcelFileDescriptor descriptor = getContext().getContentResolver().openFileDescriptor(uri, "r");
+        if (descriptor == null) throw new java.io.FileNotFoundException("Document is unavailable.");
+        return new ParcelFileDescriptor.AutoCloseInputStream(descriptor);
+    }
+
+    private FileInputStream openSource(Source source) throws java.io.FileNotFoundException {
+        return source.cached() != null ? new FileInputStream(source.cached()) : openDocument(source.document());
+    }
+
+    private void publishFiles(JSArray result) {
+        JSObject event = new JSObject();
+        event.put("files", result);
+        notifyListeners("sharedFiles", event, true);
     }
 
     private JSObject cache(Uri uri, String name, String type) throws Exception {
@@ -172,11 +287,15 @@ public class ShareReceiver extends Plugin {
             throw error;
         }
         String id = staged.getName();
-        files.put(id, staged);
+        files.put(id, new Source(staged, null, staged.length()));
+        return describe(id, name, type, staged.length());
+    }
+
+    private JSObject describe(String id, String name, String type, long size) {
         JSObject record = new JSObject();
         record.put("id", id);
         record.put("name", name);
-        record.put("size", staged.length());
+        record.put("size", size);
         record.put("type", type == null ? "" : type);
         return record;
     }
@@ -198,27 +317,27 @@ public class ShareReceiver extends Plugin {
                 notifyListeners("shareError", failure, true);
             }
         }
-        JSObject event = new JSObject();
-        event.put("files", result);
-        notifyListeners("sharedFiles", event, true);
+        publishFiles(result);
     }
 
     @PluginMethod
     public void readChunk(PluginCall call) {
         io.execute(() -> {
-            File file = files.get(call.getString("id", ""));
+            Source source = files.get(call.getString("id", ""));
             long start = (long) call.getDouble("start", -1.0).doubleValue();
             int length = call.getInt("length", -1);
-            if (file == null || start < 0 || length < 0 || length > 8 * 1024 * 1024 || start > file.length() - length) {
+            if (source == null || start < 0 || length < 0 || length > 8 * 1024 * 1024 || start > source.size() - length) {
                 call.reject("Invalid file range");
                 return;
             }
-            try (RandomAccessFile reader = new RandomAccessFile(file, "r")) {
-                reader.seek(start);
-                byte[] data = new byte[length];
-                reader.readFully(data);
+            try (FileInputStream reader = openSource(source)) {
+                ByteBuffer data = ByteBuffer.allocate(length);
+                var channel = reader.getChannel();
+                while (data.hasRemaining()) {
+                    if (channel.read(data, start + data.position()) < 0) throw new EOFException("File changed while sending.");
+                }
                 JSObject result = new JSObject();
-                result.put("base64", Base64.encodeToString(data, Base64.NO_WRAP));
+                result.put("base64", Base64.encodeToString(data.array(), Base64.NO_WRAP));
                 call.resolve(result);
             } catch (Exception error) {
                 call.reject("Could not read the shared file", error);
@@ -344,17 +463,28 @@ public class ShareReceiver extends Plugin {
 
     @PluginMethod
     public void release(PluginCall call) {
-        File file = files.remove(call.getString("id", ""));
-        if (file != null) file.delete();
+        releaseSource(call.getString("id", ""));
         call.resolve();
+    }
+
+    private void releaseSource(String id) {
+        Source source = files.remove(id);
+        if (source != null && source.cached() != null) source.cached().delete();
+    }
+
+    private void discard(JSArray entries) {
+        for (int i = 0; i < entries.length(); i++) {
+            try { releaseSource(entries.getJSONObject(i).getString("id")); }
+            catch (org.json.JSONException ignored) {}
+        }
     }
 
     @PluginMethod
     public void digest(PluginCall call) {
         io.execute(() -> {
-            File file = files.get(call.getString("id", ""));
-            if (file == null) { call.reject("File expired"); return; }
-            try (InputStream input = new java.io.FileInputStream(file)) {
+            Source source = files.get(call.getString("id", ""));
+            if (source == null) { call.reject("File expired"); return; }
+            try (InputStream input = openSource(source)) {
                 MessageDigest hash = MessageDigest.getInstance("SHA-256");
                 byte[] buffer = new byte[1024 * 1024];
                 for (int count; (count = input.read(buffer)) != -1;) hash.update(buffer, 0, count);

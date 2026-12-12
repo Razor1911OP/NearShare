@@ -1,6 +1,5 @@
 import { useShallow } from "zustand/react/shallow";
 import { toast } from "sonner";
-import { nativeDownload } from "../files/native-files";
 import { motion } from "framer-motion";
 import {
   ArrowDownToLine,
@@ -16,10 +15,10 @@ import { Panel, Chip } from "@/components/ns/panel";
 import { ProgressRing, ProgressBar } from "@/components/ns/meters";
 
 import { etaFor, formatBytes, useNearShare } from "../nearshare/store";
-import { downloadUrl } from "../nearshare/upload";
 import { clientSession } from "../nearshare/client-session";
 import { getServerBase } from "../nearshare/server-url";
-import { canSavePrivateDownload, savePrivateDownload } from "./private-download";
+import { canSavePrivateDownload } from "./private-download";
+import { saveTransferFile } from "./save-file";
 
 export function TransfersPanel() {
   const { transfers, devices, live, hostName } = useNearShare(useShallow((state) => ({ transfers: state.transfers, devices: state.devices, live: state.live, hostName: state.hostName })));
@@ -97,15 +96,7 @@ export function TransfersPanel() {
                     type="button"
                     onClick={async () => {
                       try {
-                        if (privateMode) {
-                          if (await savePrivateDownload(base, active.uploadId!, f)) toast.success("Private download saved");
-                          return;
-                        }
-                        const url = await downloadUrl(active.uploadId!, f.relativePath);
-                        const task = nativeDownload(url, f.originalName);
-                        if (task) { await task; toast.success("Download started"); }
-                        else if (window.nearShareVault?.download) await window.nearShareVault.download(new URL(url, location.href).href);
-                        else window.location.assign(url);
+                        await saveTransferFile(active.uploadId!, f);
                       } catch (error) {
                         if (!(error instanceof DOMException && error.name === "AbortError")) {
                           toast.error(error instanceof Error ? error.message : "Download failed");

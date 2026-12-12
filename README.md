@@ -31,7 +31,7 @@ Build installers on their target OS. The tray opens the dashboard, sets start on
 
 Quit from the tray to release port 8787. The update client accepts an HTTPS feed through `NEARSHARE_UPDATE_URL`. Production updates need release metadata and signed platform installers.
 
-Use one host process per inbox. The desktop tray Settings entry switches roles. `NEARSHARE_PORT` selects the starting port for an isolated test. The transfer regression creates its own development host and inbox.
+The opening screen offers **Join a session** and **Host a session**. Leave from client Settings or stop from the Host Hub or tray to return to the opening screen. The Windows installer requests administrator rights and adds an executable-scoped TCP rule for private networks and the local subnet. Use one host process per inbox. `NEARSHARE_PORT` selects the starting port for an isolated test.
 
 ## Mobile
 
@@ -44,14 +44,16 @@ pnpm --filter @nearshare/mobile ios
 
 Sync builds the client-only static export and generates the platform project if needed. For Android, use JDK 21, SDK Platform 36 and Build Tools 35.0.0. Build with Android Studio or run `gradlew.bat :app:assembleDebug` in `packages/mobile/android`. The debug APK is at `app/build/outputs/apk/debug/app-debug.apk`. For iOS, use macOS and a Capacitor 8-compatible Xcode version. Set the local-network usage description in Xcode and configure local networking for HTTP LAN hosts. Archive and sign in Xcode.
 
-Enter the host LAN URL and pairing code. Android share and folder imports stage files in the app cache before sending. Allow enough local space for those imports.
+Choose a nearby host or scan its QR, then complete pairing. **Advanced connection settings** accepts a manual address. Android's native document picker reads seekable files in chunks and uses a temporary cache copy for providers that do not support seeking. Share-sheet imports also use the cache. If a provider removes a saved file or its permission, select it again to resend.
+
+**0.2.0 platform status:** Windows can host or join. Android, plain web and iOS are Join-only. Native Android hosting and browser Lite hosting are pending. The iOS project is configured, with physical-device testing pending.
 
 ## Platform capabilities
 
 | Capability | Web | Electron | Android | iOS |
 | --- | --- | --- | --- | --- |
 | Pairing | Code, QR link or image | Code or QR image | Code or QR image, device test pending | Code or QR image, device test pending |
-| Discovery | Live host roster | Live roster, embedded host UDP beacon | LAN UDP discovery and manual URL, device test pending | Manual host URL configured |
+| Discovery | QR or manual URL | Nearby hosts via UDP and the embedded host beacon | Multiple nearby hosts via UDP and manual URL, device test pending | Manual host URL configured |
 | Folder send | Browser folder picker or recursive drop | Folder picker or recursive drop | Native folder picker, device test pending | WebView support needs testing |
 | Background transfer | Foreground, resumable | Tray keeps host running | Foreground, resumable | Foreground, resumable |
 | Share-sheet receive | — | — | Native Android intent bridge, device test pending | — |
@@ -62,7 +64,13 @@ The Join sheet reads a QR image from the file picker or from the system camera w
 
 ## Verification
 
-Run `pnpm check` and `node scripts/verify-large-transfer.mjs`. The latter needs about 4.1 GiB of temporary space. It uploads 2 GiB + 17 bytes, checks resume after restart, then restarts and compares the downloaded byte count and SHA-256. It uses a separate inbox and port 18787.
+Run `pnpm check`, `pnpm test:protocol` and `pnpm test:history`. See the [protocol v2 specification](docs/protocol-v2.md). Run `node scripts/verify-large-transfer.mjs` with and without `--private`. Each run uses a separate inbox and port 18787, resumes 2 GiB + 17 bytes after a restart, verifies the completed history entry and compares the downloaded SHA-256. Allow about 4.1 GiB of temporary space.
+
+## File history
+
+Open **History** in a session or **View file history** on the opening screen. History stores transfer metadata in IndexedDB on web, in a desktop SQLite database, or in Android's app-private SQLite database. It is available without the host. Files themselves remain in their original locations or the host inbox. The history privacy controls can disable history, clear it on leaving or set a retention period. Deleting history does not remove completed files.
+
+Use **Resend** or **Retry transfer** to bring the original selection back into Send. When a document source cannot be reopened, select the original files and folder paths. Downloading a received file requires a connection to its host.
 
 
 ## Workspace dependencies
@@ -80,7 +88,7 @@ Run `pnpm check` and `node scripts/verify-large-transfer.mjs`. The latter needs 
 
 NearShare starts at TCP 8787 and tries the next 31 ports when the preferred port is occupied. The Host dashboard's QR and network details use the bound port. The automated diagnostics checks cover HTTP health, an authenticated WebSocket upgrade and a small upload and download. Browsers can hide the underlying cause of a network error. The classifier labels those cases as unclassified.
 
-Open **Network diagnostics** on the Join screen to check host reachability before pairing. Once paired, **Test connection** also checks the authenticated WebSocket and compares a 1 KiB upload/download byte for byte. **Copy diagnostic report** includes the tested address and the result of each check.
+Open **Advanced connection settings**, then **Network diagnostics** in the Join dialog to check reachability before pairing. Once paired, **Test connection** also checks the authenticated WebSocket and compares a 1 KiB upload/download byte for byte. **Copy diagnostic report** includes the tested address and the result of each check.
 
 On Windows, the Electron tray's **Allow LAN access through Windows Firewall** action requests elevation. It scopes the rule to the app executable, bound TCP port and local subnet. The diagnostics report shows the Windows network profile.
 
@@ -92,7 +100,7 @@ Run `node --test scripts/network-diagnostics.test.mjs` for port fallback, diagno
 
 ## Host and Join testing
 
-Open the local admin link printed by a foreground host or opened automatically by Electron Host mode. The link is a local credential. Refresh a two-minute code or regenerate it on the Host screen. A client opens the LAN address, enters the code or scans its QR, and waits for the host to approve. Each code can be used by one client. The tray's Settings entry switches between Host and Join on desktop. The mobile export opens Join.
+Open the local admin link printed by a foreground host or choose **Host a session** in Electron. The link is a local credential. Refresh a two-minute code or regenerate it on the Host screen. A client opens the LAN address, enters the code or scans its QR, and waits for the host to approve. Each code can be used by one client. The mobile export opens the Join screen.
 
 An isolated test can use a separate directory via NEARSHARE_INBOX. Keep the production inbox and its manifests in place. For test runners only, set NODE_ENV=test and NEARSHARE_DEV_ALLOW_SELF_PAIR=1. The switch is ignored in production.
 

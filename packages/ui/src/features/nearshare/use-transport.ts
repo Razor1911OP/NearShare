@@ -15,6 +15,8 @@ import {
 } from "./protocol";
 import { uploadFiles, type StagedFile } from "@nearshare/shared/upload";
 import type { Note } from "./types";
+import { clearHistoryOnLeave, historyFromUploads, saveHistory, type HistoryEntry } from "../history/history";
+import { safePath } from "@nearshare/shared/paths";
 
 /**
  * Live connection to a NearShare host: pairing, signalling socket,
@@ -43,6 +45,14 @@ export function useTransport(host?: HostIdentity) {
     return hostToken ? hostFetch(hostToken, path, init) : authorizedFetch(getServerBase(), path, init);
   }, [hostToken]);
 
+  const rememberUploads = useCallback((uploads: HostUpload[]) => {
+    const store = useNearShare.getState();
+    return saveHistory(historyFromUploads(uploads, {
+      selfId: store.selfId, host: store.hostName, hostBase: hostToken ? "" : connectionBase() || location.origin,
+      localHost: Boolean(hostToken), devices: store.devices,
+    }));
+  }, [connectionBase, hostToken]);
+
   const send = useCallback((msg: Record<string, unknown>) => {
     const s = socketRef.current;
     if (!s || s.readyState !== WebSocket.OPEN) return false;
@@ -52,12 +62,15 @@ export function useTransport(host?: HostIdentity) {
 
   const hydrate = useCallback(async () => {
     const store = useNearShare.getState();
+    const currentSocket = socketRef.current;
     try {
       const [history, clip] = await Promise.all([
         request(apiUrl("/api/history", connectionBase())).then((r) => r.json()),
         request(apiUrl("/api/clipboard/latest", connectionBase())).then((r) => r.json()),
       ]);
+      if (currentSocket !== socketRef.current) return;
       const uploads = (history?.uploads ?? []) as HostUpload[];
+      void rememberUploads(uploads);
       uploads
         .slice(0, 25)
         .reverse()
@@ -66,7 +79,7 @@ export function useTransport(host?: HostIdentity) {
     } catch {
       /* host may not expose history */
     }
-  }, [connectionBase, request]);
+  }, [connectionBase, rememberUploads, request]);
 
   const openSocket = useCallback((session: ClientSession) => {
     manualClose.current = false;
@@ -177,6 +190,7 @@ export function useTransport(host?: HostIdentity) {
         case "files-received":
           if (msg.upload) {
             store.applyUpload(msg.upload);
+            void rememberUploads([msg.upload]);
             if (msg.upload.senderId !== store.selfId) {
               toast.success(`${msg.upload.senderName} sent ${msg.upload.fileCount} file(s)`);
             }
@@ -223,16 +237,34 @@ export function useTransport(host?: HostIdentity) {
           break;
       }
     },
-    [connectionBase, hydrate, send],
+    [connectionBase, hydrate, rememberUploads, send],
   );
 
   const upload = useCallback(
-    async (staged: StagedFile[], targetId?: string, recoveryId?: string) => {
+    async (staged: StagedFile[], targetId?: string, recoveryId?: string, historyId?: string) => {
       const store = useNearShare.getState();
       const localId = newId();
       const base = connectionBase();
       const totalBytes = staged.reduce((s, e) => s + e.file.size, 0);
       const label = staged.length === 1 ? staged[0]!.file.name : `${staged.length} files`;
+      let record: HistoryEntry = {
+        id: historyId ?? localId, direction: "Sent", status: "Queued",
+        files: staged.map(({ file, relativePath }) => ({
+          originalName: file.name, relativePath: safePath(relativePath || file.name),
+          bytes: file.size, mimeType: file.type || "application/octet-stream",
+        })),
+        bytes: totalBytes, targetId, device: store.devices.find(({ id }) => id === targetId)?.name ?? store.hostName,
+        host: store.hostName, hostBase: hostToken ? "" : base || location.origin, localHost: Boolean(hostToken),
+        startedAt: Date.now(), mode: !hostToken && clientSession(base)?.sessionKey ? "Private" : "Turbo",
+        verified: false, resumable: Boolean(recoveryId),
+      };
+      if (staged.every(({ sourceUri }) => Boolean(sourceUri))) {
+        record.sources = staged.map(({ sourceUri }, index) => ({
+          uri: sourceUri!, name: record.files[index]!.originalName,
+          relativePath: record.files[index]!.relativePath, bytes: record.files[index]!.bytes,
+        }));
+      }
+      void saveHistory([record]);
 
       store.upsertTransfer({
         id: localId,
@@ -260,6 +292,11 @@ export function useTransport(host?: HostIdentity) {
           senderName: store.selfName,
           ...(targetId ? { targetId } : {}),
           ...(recoveryId ? { recovery: { uploadId: recoveryId } } : {}),
+          onSession: (id) => {
+            const previous = record.id;
+            record = { ...record, id, status: "Sending", resumable: true };
+            void saveHistory([record], previous);
+          },
           onProgress: ({ progress, bps }) => {
             const now = performance.now();
             if (lastProgress !== undefined && now - lastProgress < 100 && progress < 1) return;
@@ -270,10 +307,15 @@ export function useTransport(host?: HostIdentity) {
             });
           },
         });
+        const speedMbps = useNearShare.getState().transfers.find(({ id }) => id === localId)?.speedMbps;
         useNearShare.setState((state) => ({
           transfers: state.transfers.filter((transfer) => transfer.id !== localId),
         }));
         useNearShare.getState().applyUpload(result);
+        await saveHistory([{
+          ...record, id: result.uploadId, status: "Completed", verified: result.verified === true, speedMbps,
+          finishedAt: Date.parse(result.receivedAt) || Date.now(),
+        }], record.id);
         if (targetId) {
           send({
             type: "super-drag-drop",
@@ -285,6 +327,8 @@ export function useTransport(host?: HostIdentity) {
         return true;
       } catch (err) {
         const message = err instanceof Error ? err.message : "Transfer failed";
+        const reason = message.replace(/(?:https?:\/\/\S+|[A-Za-z0-9_-]{43,})/g, "[redacted]").slice(0, 500);
+        await saveHistory([{ ...record, status: "Failed", error: reason, finishedAt: Date.now() }]);
         useNearShare
           .getState()
           .patchTransfer(localId, { state: "failed", error: message, speedMbps: 0 });
@@ -393,6 +437,7 @@ export function useTransport(host?: HostIdentity) {
     socketRef.current?.close();
     socketRef.current = null;
     void saveClientSession(null);
+    void clearHistoryOnLeave();
     setServerBase("");
     useNearShare.getState().goOffline();
   }, []);
@@ -402,7 +447,7 @@ export function useTransport(host?: HostIdentity) {
     let active = true;
     void (async () => {
       if (hostToken && hostId) {
-        activate({ base: "", token: hostToken, id: hostId, name: "This PC (Host)", expiresAt: Number.MAX_SAFE_INTEGER });
+        activate({ base: "", token: hostToken, id: hostId, name: "This device (Host)", expiresAt: Number.MAX_SAFE_INTEGER });
         return;
       }
       const session = await restoreClientSession();

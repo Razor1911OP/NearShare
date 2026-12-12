@@ -2,11 +2,13 @@ import { Capacitor, registerPlugin, type PluginListenerHandle } from "@capacitor
 import type { DiscoveredHost } from "../shell/platform";
 import type { StagedFile } from "@nearshare/shared/upload";
 
-type Shared = { id: string; name: string; size: number; type?: string; relativePath?: string };
+type Shared = { id: string; name: string; size: number; type?: string; relativePath?: string; uri?: string };
 const bridge = registerPlugin<{
   addListener(event: "sharedFiles", listener: (data: { files: Shared[] }) => void): Promise<PluginListenerHandle>;
   addListener(event: "shareError", listener: (data: { message: string }) => void): Promise<PluginListenerHandle>;
-  chooseFolder(): Promise<void>;
+  chooseFolder(options: { remember: boolean }): Promise<void>;
+  chooseFiles(options: { remember: boolean }): Promise<void>;
+  reopenFiles(options: { files: { uri: string; name: string; relativePath: string; bytes: number }[] }): Promise<{ files: Shared[] }>;
   discover(): Promise<{ hosts: DiscoveredHost[] }>;
   download(options: { url: string; name: string }): Promise<void>;
   beginPrivateDownload(options: { name: string }): Promise<{ id?: string }>;
@@ -48,27 +50,39 @@ export function releaseStagedFile({ file }: StagedFile) {
   if (!(file instanceof Blob)) void file.release?.().catch(() => {});
 }
 
-export function chooseNativeFolder() {
-  return Capacitor.isPluginAvailable("NearShareFiles") ? bridge.chooseFolder() : null;
+export function chooseNativeFolder(remember: boolean) {
+  return bridge.chooseFolder({ remember });
+}
+
+export function chooseNativeFiles(remember: boolean) {
+  return bridge.chooseFiles({ remember });
+}
+
+export async function reopenNativeFiles(files: { uri: string; name: string; relativePath: string; bytes: number }[]) {
+  return (await bridge.reopenFiles({ files })).files.map(toStaged);
+}
+
+function toStaged({ id, name, size, uri, type = "", relativePath = name }: Shared): StagedFile {
+  return {
+    relativePath, sourceUri: uri,
+    file: {
+      name, size, type, lastModified: 0,
+      async slice(start: number, end: number) {
+        const { base64 } = await bridge.readChunk({ id, start, length: end - start });
+        const binary = atob(base64);
+        const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
+        return new Blob([bytes]);
+      },
+      release: () => bridge.release({ id }),
+      async digest() { return (await bridge.digest({ id })).sha256; },
+    },
+  };
 }
 
 export async function listenForSharedFiles(stage: (files: StagedFile[]) => void, error: (message: string) => void) {
   if (!Capacitor.isPluginAvailable("NearShareFiles")) return;
   const [files, failures] = await Promise.all([
-    bridge.addListener("sharedFiles", ({ files }) => stage(files.map(({ id, name, size, type = "", relativePath = name }) => ({
-      relativePath,
-      file: {
-        name, size, type, lastModified: 0,
-        async slice(start: number, end: number) {
-          const { base64 } = await bridge.readChunk({ id, start, length: end - start });
-          const binary = atob(base64);
-          const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
-          return new Blob([bytes]);
-        },
-        release: () => bridge.release({ id }),
-        async digest() { return (await bridge.digest({ id })).sha256; },
-      },
-    })))),
+    bridge.addListener("sharedFiles", ({ files }) => stage(files.map(toStaged))),
     bridge.addListener("shareError", ({ message }) => error(message)),
   ]);
   return () => { void files.remove(); void failures.remove(); };

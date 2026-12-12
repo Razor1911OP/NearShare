@@ -25,7 +25,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const DEFAULT_PORT = 8787;
-const VERSION = "2.1.0";
+const { version: VERSION } = JSON.parse(fs.readFileSync(path.join(__dirname, "package.json"), "utf8"));
 let PORT = Number(process.env.PORT || DEFAULT_PORT);
 const HOST = process.env.HOST || "0.0.0.0";
 const DEVICE_HOST = String(process.env.DEVICE_HOST || "").trim();
@@ -178,6 +178,7 @@ fastify.get("/api/info", async () => {
   return {
     app: "NearShare",
     version: VERSION,
+    protocolVersion: 2,
     deviceHost: DEVICE_HOST || null,
     deviceId: serverDeviceId,
     deviceName: serverDeviceName,

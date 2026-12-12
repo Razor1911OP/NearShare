@@ -6,6 +6,11 @@ contextBridge.exposeInMainWorld("nearShareDesktop", {
   stopHost: () => ipcRenderer.invoke("nearshare:stop-host"),
   rememberJoin: () => ipcRenderer.invoke("nearshare:remember-join"),
   discover: () => ipcRenderer.invoke("nearshare:discover"),
+  revealInbox: (uploadId, relativePath) => ipcRenderer.invoke("nearshare:reveal-inbox", uploadId, relativePath),
+});
+contextBridge.exposeInMainWorld("nearShareHistory", {
+  read: () => ipcRenderer.invoke("nearshare:history-read"),
+  update: (change) => ipcRenderer.invoke("nearshare:history-update", change),
 });
 
 contextBridge.exposeInMainWorld("nearShareVault", {

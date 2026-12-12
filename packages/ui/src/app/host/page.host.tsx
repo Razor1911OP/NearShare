@@ -9,6 +9,10 @@ import { Workspace } from "@/features/shell/workspace";
 import { TransportProvider } from "@/features/nearshare/transport-provider";
 import { Toaster } from "@/components/ui/sonner";
 import type { HostUpload } from "@nearshare/shared/protocol";
+import { clearHistoryOnLeave } from "@/features/history/history";
+import { HistoryPanel } from "@/features/history/history-panel";
+import { useNearShare } from "@/features/nearshare/store";
+import { saveTransferFile } from "@/features/transfers/save-file";
 
 type HostState = {
   instance: string;
@@ -188,12 +192,17 @@ export default function HostPage() {
       </Panel>
     </div>;
   const stop = <Action className="min-h-12" onClick={async () => {
-    if ((connected || host.transfers.length > 0) && !window.confirm("Stop hosting and disconnect all devices?")) return;
-    try { await window.nearShareDesktop?.stopHost(); }
+    if ((connected || host.transfers.length > 0 || useNearShare.getState().transfers.some((item) => item.state === "active")) &&
+        !window.confirm("Stop hosting and disconnect all devices?")) return;
+    try {
+      await clearHistoryOnLeave();
+      await window.nearShareDesktop?.stopHost();
+    }
     catch { setError("Could not stop hosting."); }
   }}>Stop hosting</Action>;
   return <TransportProvider host={{ token, id: host.instance }}>
-    {connected ? <Workspace hostHub={<>{hub}{typeof window !== "undefined" && window.nearShareDesktop && stop}</>} inbox={inbox} /> : <main className="ambient-field min-h-dvh p-4 sm:p-6">
+    {connected ? <Workspace hostHub={<>{hub}{typeof window !== "undefined" && window.nearShareDesktop && stop}</>} inbox={inbox}
+      hostSessionAction={typeof window !== "undefined" && window.nearShareDesktop && stop} /> : <main className="ambient-field min-h-dvh p-4 sm:p-6">
       <div className="mx-auto max-w-[1100px] space-y-4">
         <header className="flex items-center justify-between gap-4">
           <div>
@@ -207,6 +216,14 @@ export default function HostPage() {
         <details className="surface-panel rounded-2xl p-4">
           <summary className="flex min-h-12 cursor-pointer items-center font-semibold">Inbox and transfers</summary>
           {inbox}
+        </details>
+        <details className="surface-panel rounded-2xl p-4">
+          <summary className="flex min-h-12 cursor-pointer items-center font-semibold">File history on this device</summary>
+          <HistoryPanel onReveal={typeof window !== "undefined" && window.nearShareDesktop
+            ? (record, index) => window.nearShareDesktop!.revealInbox(record.id, record.files[index]!.relativePath) : undefined} onDownload={async (record, index) => {
+            if (!record.localHost) throw new Error("Join the original host to download this file.");
+            await saveTransferFile(record.id, record.files[index]!, token);
+          }} />
         </details>
       </div>
     </main>}

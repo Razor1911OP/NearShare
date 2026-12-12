@@ -6,13 +6,17 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowUpRight, Camera, Clipboard, File, Files, Folder, Image, Send, UploadCloud, X } from "lucide-react";
 import { toast } from "sonner";
 import { Action } from "@/components/ns/action";
-import { chooseNativeFolder, listenForSharedFiles, releaseStagedFile } from "./native-files";
+import { chooseNativeFiles, chooseNativeFolder, listenForSharedFiles, releaseStagedFile, reopenNativeFiles } from "./native-files";
 import { droppedFiles, selectedFiles } from "./selection";
 import { formatBytes, useNearShare } from "../nearshare/store";
 import { useTransportContext } from "../nearshare/transport-provider";
 import type { StagedFile } from "../nearshare/upload";
+import { loadHistory, useHistory, type HistoryEntry } from "../history/history";
+import { safePath } from "@nearshare/shared/paths";
 
-export function SendScreen({ active, onShare }: { active: boolean; onShare: () => void }) {
+export function SendScreen({ active, onShare, resend, onResendHandled }: {
+  active: boolean; onShare: () => void; resend?: HistoryEntry; onResendHandled: () => void;
+}) {
   const { host } = useTransportContext();
   const { devices, live, status, bridge, transfers } = useNearShare(useShallow((s) => ({
     devices: s.devices, live: s.live, status: s.status, bridge: s.bridge, transfers: s.transfers,
@@ -23,6 +27,8 @@ export function SendScreen({ active, onShare }: { active: boolean; onShare: () =
   const [dragging, setDragging] = useState(false);
   const [target, setTarget] = useState(host ? "" : "host");
   const [recoveryId, setRecoveryId] = useState("");
+  const [repeatEntry, setRepeatEntry] = useState<HistoryEntry>();
+  const [reopening, setReopening] = useState(false);
   const [pasted, setPasted] = useState("");
   const [capabilities, setCapabilities] = useState({ touch: false, folder: false });
   const files = useRef<HTMLInputElement>(null);
@@ -31,6 +37,27 @@ export function SendScreen({ active, onShare }: { active: boolean; onShare: () =
   const camera = useRef<HTMLInputElement>(null);
   const recipient = useRef<HTMLDialogElement>(null);
   const paste = useRef<HTMLDialogElement>(null);
+  const reopenRequest = useRef(0);
+  useEffect(() => {
+    if (!resend || sendingNow.current) return;
+    setRepeatEntry(resend);
+    setRecoveryId(resend.status !== "Completed" && resend.resumable ? resend.id : "");
+    setTarget(resend.targetId ?? (host ? "" : "host"));
+    onResendHandled();
+    const request = ++reopenRequest.current;
+    if (!resend.sources?.length || !Capacitor.isPluginAvailable("NearShareFiles")) return;
+    setReopening(true);
+    void reopenNativeFiles(resend.sources).then((entries) => {
+      if (request === reopenRequest.current) {
+        setStaged((current) => {
+          current.forEach(releaseStagedFile);
+          return entries;
+        });
+      } else entries.forEach(releaseStagedFile);
+    }, () => {
+      if (request === reopenRequest.current) toast.error("The original file is no longer available. Select it again.");
+    }).finally(() => { if (request === reopenRequest.current) setReopening(false); });
+  }, [host, onResendHandled, resend]);
 
   useEffect(() => {
     const pointer = matchMedia("(pointer: coarse)");
@@ -107,15 +134,23 @@ export function SendScreen({ active, onShare }: { active: boolean; onShare: () =
   const validTarget = target === "host" ? !host : online.some(({ id }) => id === target);
   const targetName = target === "host" ? "Host inbox" : online.find(({ id }) => id === target)?.name ?? "Choose recipient";
   const count = staged.length;
+  const byPath = new Map(staged.map((entry) => [safePath(entry.relativePath || entry.file.name), entry]));
+  const ordered = repeatEntry ? repeatEntry.files.map((file) => {
+    const entry = byPath.get(file.relativePath);
+    return entry?.file.size === file.bytes ? entry : undefined;
+  }) : staged;
+  const matching = count === ordered.length && ordered.every((entry): entry is StagedFile => Boolean(entry));
   const send = async () => {
-    if (!count || !live || status !== "connected" || !bridge || sendingNow.current || !validTarget) return;
+    if (!count || !matching || reopening || !live || status !== "connected" || !bridge || sendingNow.current || !validTarget) return;
     sendingNow.current = true;
     setSending(true);
     try {
-      if (await bridge.upload(staged, target === "host" ? undefined : target, recoveryId.trim() || undefined)) {
+      if (await bridge.upload(ordered as StagedFile[], target === "host" ? undefined : target, recoveryId.trim() || undefined,
+        repeatEntry?.status === "Completed" ? undefined : repeatEntry?.id)) {
         staged.forEach(releaseStagedFile);
         setStaged((current) => current.filter((entry) => !staged.includes(entry)));
         setRecoveryId("");
+        setRepeatEntry(undefined);
       }
     } finally {
       sendingNow.current = false;
@@ -130,14 +165,14 @@ export function SendScreen({ active, onShare }: { active: boolean; onShare: () =
     paste.current?.close();
   };
 
+  const nativePicker = Capacitor.isPluginAvailable("NearShareFiles");
+  const choose = (picker: (remember: boolean) => Promise<void>) => void loadHistory().then(() =>
+    picker(useHistory.getState().state === "ready" && useHistory.getState().preferences.enabled),
+  ).catch(() => toast.error("Could not read the selection."));
   const choices = [
-    { label: "Files", icon: Files, select: () => files.current?.click() },
+    { label: "Files", icon: Files, select: () => nativePicker ? choose(chooseNativeFiles) : files.current?.click() },
     { label: "Photos & videos", icon: Image, select: () => photos.current?.click() },
-    ...(capabilities.folder ? [{ label: "Folder", icon: Folder, select: () => {
-      const pending = chooseNativeFolder();
-      if (pending) void pending.catch(() => toast.error("Could not read the selected folder."));
-      else folder.current?.click();
-    } }] : []),
+    ...(capabilities.folder ? [{ label: "Folder", icon: Folder, select: () => nativePicker ? choose(chooseNativeFolder) : folder.current?.click() }] : []),
     ...(capabilities.touch ? [{ label: "Camera", icon: Camera, select: () => camera.current?.click() }] : []),
     { label: "Paste text", icon: Clipboard, select: () => paste.current?.showModal() },
   ];
@@ -149,6 +184,15 @@ export function SendScreen({ active, onShare }: { active: boolean; onShare: () =
         <p className="mt-1 text-sm text-muted-foreground">Files transfer directly over your local network.</p>
       </div>
     </header>
+    {repeatEntry && <div className="surface-panel flex flex-wrap items-center justify-between gap-2 rounded-xl p-3">
+      <p className="text-sm">{reopening ? "Opening your original files…" : !count
+        ? "Select the original files or folder to continue."
+        : matching ? "The selected files match this history entry." : "These files do not match the history entry. Select the original files and folder paths."}</p>
+      <Action className="min-h-12" disabled={sending} onClick={() => {
+        reopenRequest.current++;
+        setReopening(false); setRepeatEntry(undefined); setRecoveryId("");
+      }}>Cancel {repeatEntry.status === "Completed" ? "resend" : "retry"}</Action>
+    </div>}
     <input hidden ref={files} multiple type="file" onChange={(event) => pick(event.currentTarget)} />
     <input hidden ref={photos} multiple type="file" accept="image/*,video/*" onChange={(event) => pick(event.currentTarget)} />
     <input hidden ref={(node) => { folder.current = node; node?.setAttribute("webkitdirectory", ""); }} multiple type="file" onChange={(event) => pick(event.currentTarget)} />
@@ -159,7 +203,7 @@ export function SendScreen({ active, onShare }: { active: boolean; onShare: () =
     </div>}
     {dragging && <div className="send-drop-overlay" aria-hidden>Release to add files</div>}
     <div className="send-choices">
-      {choices.map(({ label, icon: Icon, select }) => <button key={label} type="button" className="send-tile" onClick={select}>
+      {choices.map(({ label, icon: Icon, select }) => <button key={label} type="button" className="send-tile" onClick={select} disabled={reopening}>
         <span className="send-tile-icon"><Icon size={22} aria-hidden /></span>
         <strong>{label}</strong>
         <ArrowUpRight size={18} aria-hidden className="justify-self-end text-muted-foreground" />
@@ -198,7 +242,7 @@ export function SendScreen({ active, onShare }: { active: boolean; onShare: () =
         <span className="text-xs text-muted-foreground">To</span><strong className="truncate">{targetName}</strong>
       </button>
       <Action className="min-h-12 shrink-0" variant="primary" onClick={send}
-        disabled={!count || status !== "connected" || sending || !validTarget}>
+        disabled={!count || !matching || reopening || status !== "connected" || sending || !validTarget}>
         <Send size={17} aria-hidden /> {sending ? "Sending…" : count ? "Send " + count + (count === 1 ? " file" : " files") : "Send files"}
       </Action>
     </div>

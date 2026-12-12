@@ -27,6 +27,8 @@ export interface HostUpload {
   fileCount: number;
   totalBytes: number;
   receivedAt: string;
+  startedAt?: string;
+  mode?: "Turbo" | "Private";
   verified?: boolean;
 }
 

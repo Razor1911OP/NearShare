@@ -1,7 +1,7 @@
 "use client";
 
-import { Radio, LogIn, MonitorUp } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Radio, LogIn, MonitorUp, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import "@/features/shell/platform";
 import { Toaster } from "@/components/ui/sonner";
@@ -10,6 +10,8 @@ import { AppearanceButton } from "@/features/shell/appearance";
 import { Workspace } from "@/features/shell/workspace";
 import { useNearShare } from "@/features/nearshare/store";
 import { TransportProvider, useTransportContext } from "@/features/nearshare/transport-provider";
+import { Action } from "@/components/ns/action";
+import { HistoryPanel } from "@/features/history/history-panel";
 
 export default function Page() {
   const live = useNearShare((state) => state.live);
@@ -26,6 +28,8 @@ function JoinLanding() {
   const [desktop, setDesktop] = useState(false);
   const [lastRole, setLastRole] = useState<"host" | "join">();
   const [starting, setStarting] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const historyDialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const controller = window.nearShareDesktop;
     if (!controller) return;
@@ -58,6 +62,13 @@ function JoinLanding() {
           <span><strong>{starting ? "Starting…" : "Host a session"}</strong><small>Show a pairing code for other devices.{lastRole === "host" && " Last used"}</small></span>
         </button>}
       </div>
+      <Action className="mt-3 min-h-12" variant="quiet" onClick={() => {
+        setHistoryOpen(true); historyDialog.current?.showModal();
+      }}>View file history</Action>
     </section>
+    <dialog ref={historyDialog} className="appearance-dialog" aria-label="File history" onClose={() => setHistoryOpen(false)}>
+      <form method="dialog" className="mb-2 flex justify-end"><button type="submit" className="appearance-trigger" aria-label="Close file history"><X size={18} aria-hidden /></button></form>
+      {historyOpen && <HistoryPanel />}
+    </dialog>
   </main>;
 }

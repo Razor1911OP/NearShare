@@ -35,7 +35,7 @@ async function request(path, options) {
   return response;
 }
 
-async function start() {
+async function start(senderId = metadata.senderId) {
   const link = join(inbox, `admin-${randomUUID()}.txt`);
   host = spawn(process.execPath, ["packages/host/server.js"], {
     env: {
@@ -56,7 +56,7 @@ async function start() {
       await request("/api/admin/settings", {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ approval: false }),
       });
-      token = await pair(metadata.senderId);
+      token = await pair(senderId);
       return;
     } catch {}
     await new Promise((resolve) => setTimeout(resolve, 100));
@@ -146,10 +146,13 @@ try {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sha256s: [digest] }),
   })).json();
   assert.equal(upload.files[0].sha256, digest);
+  assert.equal(upload.verified, true);
 
   // A fresh host must restore history and stream the completed file from disk.
   await stop();
-  await start();
+  await start(otherSender);
+  const { uploads } = await (await request("/api/history")).json();
+  assert.equal(uploads.find((entry) => entry.uploadId === uploadId)?.verified, true);
   const fetchDownload = () => privateMode
     ? request("/api/client/private-download", {
       method: "POST", headers: { "Content-Type": "application/json" },
@@ -169,7 +172,7 @@ try {
     const interrupted = (await fetchDownload()).body.getReader();
     try {
       assert.equal((await interrupted.read()).value.byteLength, chunkSize);
-      const removal = await fetch(base + "/api/admin/devices/" + encodeURIComponent(metadata.senderId), {
+      const removal = await fetch(base + "/api/admin/devices/" + encodeURIComponent(otherSender), {
         method: "DELETE", headers: { Authorization: `Bearer ${admin}` },
       });
       assert.equal(removal.status, 200);

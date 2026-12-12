@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { useShallow } from "zustand/react/shallow";
-import { Inbox, MessageSquare, Send, Settings, Users, Radio } from "lucide-react";
+import { History, Inbox, MessageSquare, Send, Settings, Users, Radio } from "lucide-react";
 import { Action } from "@/components/ns/action";
 import { Panel } from "@/components/ns/panel";
 import { DeviceCard } from "@/features/devices/device-card";
@@ -19,10 +19,13 @@ import { getServerBase } from "@/features/nearshare/server-url";
 import { useTransportContext } from "@/features/nearshare/transport-provider";
 import { TopBar } from "./top-bar";
 import { AppearanceButton } from "./appearance";
+import { HistoryPanel } from "../history/history-panel";
+import type { HistoryEntry } from "../history/history";
+import { saveTransferFile } from "../transfers/save-file";
 
 const screens = [
   ["devices", "Devices", Users], ["send", "Send", Send], ["inbox", "Inbox", Inbox],
-  ["notes", "Notes", MessageSquare], ["settings", "Settings", Settings],
+  ["history", "History", History], ["notes", "Notes", MessageSquare], ["settings", "Settings", Settings],
 ] as const;
 type Screen = typeof screens[number][0];
 
@@ -30,7 +33,7 @@ function fromLocation(): Screen {
   return screens.find(([key]) => location.hash === "#" + key)?.[0] ?? "devices";
 }
 
-export function Workspace({ hostHub, inbox }: { hostHub?: ReactNode; inbox?: ReactNode }) {
+export function Workspace({ hostHub, inbox, hostSessionAction }: { hostHub?: ReactNode; inbox?: ReactNode; hostSessionAction?: ReactNode }) {
   const { host, disconnect } = useTransportContext();
   const { devices, dragging, remoteDrag, setActiveDevice, setDragging, bridge } = useNearShare(useShallow((state) => ({
     devices: state.devices, dragging: state.dragging, remoteDrag: state.remoteDrag, setActiveDevice: state.setActiveDevice,
@@ -39,6 +42,7 @@ export function Workspace({ hostHub, inbox }: { hostHub?: ReactNode; inbox?: Rea
   const [screen, setScreen] = useState<Screen>("devices");
   const [showHost, setShowHost] = useState(false);
   const [threadId, setThreadId] = useState<string | null>(null);
+  const [resend, setResend] = useState<HistoryEntry>();
   const dragSession = useRef<string | null>(null);
   const lastMove = useRef(0);
   const navigate = useCallback((next: Screen) => {
@@ -116,14 +120,30 @@ export function Workspace({ hostHub, inbox }: { hostHub?: ReactNode; inbox?: Rea
             </div> : <p className="rounded-xl bg-surface-sunken p-4 text-sm text-muted-foreground">Waiting for devices to join.</p>}
           </Panel>
         </div>
-        <div className="send-view" hidden={screen !== "send"}><SendScreen active={screen === "send"} onShare={showSend} /></div>
+        <div className="send-view" hidden={screen !== "send"}><SendScreen active={screen === "send"} onShare={showSend}
+          resend={resend} onResendHandled={() => setResend(undefined)} /></div>
         <div hidden={screen !== "inbox"}>{inbox ?? <TransfersPanel />}</div>
+        {screen === "history" && <HistoryPanel onReveal={host && window.nearShareDesktop
+          ? (entry, index) => window.nearShareDesktop!.revealInbox(entry.id, entry.files[index]!.relativePath) : undefined} onResend={(entry) => {
+          if (entry.status !== "Completed" && (entry.localHost !== Boolean(host) ||
+              (!host && entry.hostBase !== (getServerBase() || location.origin)))) {
+            toast.error("Reconnect to the original host to retry this transfer.");
+            return;
+          }
+          setResend(entry); navigate("send");
+        }} onDownload={async (entry, index) => {
+          if (entry.localHost !== Boolean(host) || (!host && entry.hostBase !== (getServerBase() || location.origin))) {
+            throw new Error("Reconnect to the original host to download this file.");
+          }
+          await saveTransferFile(entry.id, entry.files[index]!, host?.token);
+        }} />}
         <div hidden={screen !== "notes"}><NotesPanel threadId={threadId} setThreadId={setThreadId} /></div>
         <div hidden={screen !== "settings"} className="space-y-4">
           <Panel title="Appearance" hint="Set your accent, theme and contrast." action={<AppearanceButton />} />
           <ClipboardPanel />
           {!host && <ConnectionDiagnostics server={getServerBase()} />}
-          {!host && <Panel title="Session" action={<Action className="min-h-12" onClick={disconnect}>Leave session</Action>} />}
+          {host ? hostSessionAction && <Panel title="Session" action={hostSessionAction} /> :
+            <Panel title="Session" action={<Action className="min-h-12" onClick={disconnect}>Leave session</Action>} />}
         </div>
       </main>
     </div>

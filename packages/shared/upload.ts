@@ -20,6 +20,7 @@ export interface NativeUploadFile {
 export interface StagedFile {
   file: File | NativeUploadFile;
   relativePath?: string;
+  sourceUri?: string;
 }
 
 export interface UploadProgress {
@@ -110,6 +111,7 @@ export async function uploadFiles(opts: {
   targetId?: string;
   note?: string;
   recovery?: { uploadId: string };
+  onSession?: (uploadId: string) => void;
   onProgress?: (p: UploadProgress) => void;
 }): Promise<HostUpload> {
   const { apiUrl, fetcher = fetch, senderId, senderName, note = "", onProgress } = opts;
@@ -157,6 +159,7 @@ export async function uploadFiles(opts: {
 
   const uploadId = start.uploadId;
   if (!uploadId) throw new Error("Host returned no upload session.");
+  opts.onSession?.(uploadId);
   const chunkSize = Number(start.chunkSize) || 1024 * 1024;
   const remote = start.files ?? [];
   try {
