@@ -78,3 +78,6 @@ out/
 packages/mobile/www/
 .gradle/
 local.properties
+!packages/desktop/build/
+packages/desktop/build/*
+!packages/desktop/build/installer.nsh

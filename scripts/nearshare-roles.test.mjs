@@ -84,7 +84,7 @@ test("the loopback host identity participates without pairing and exchanges file
     try {
       const hello = await messageOfType(host, "hello");
       assert.equal(hello.self.id, instance);
-      assert.equal(hello.self.name, "This PC (Host)");
+      assert.equal(hello.self.name, "This device (Host)");
       assert.equal((await state()).code, code);
       const address = Object.values(networkInterfaces()).flat().find((row) => row?.family === "IPv4" && !row.internal);
       if (address) await event(new WebSocket(url.replace("127.0.0.1", address.address), ["nearshare.host.v1", admin]), "error");

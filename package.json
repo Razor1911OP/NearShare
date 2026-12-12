@@ -10,6 +10,7 @@
     "start": "pnpm --filter @nearshare/host start",
     "dev": "pnpm --filter @nearshare/ui dev",
     "check": "pnpm --filter @nearshare/ui check && node --check packages/host/server.js",
+    "test:protocol": "node --test scripts/nearshare-roles.test.mjs scripts/network-diagnostics.test.mjs scripts/private-pairing.test.mjs",
     "desktop": "pnpm build && pnpm --filter @nearshare/desktop start",
     "package:desktop": "pnpm build && pnpm --filter @nearshare/desktop package",
     "mobile:sync": "pnpm --filter @nearshare/mobile sync"

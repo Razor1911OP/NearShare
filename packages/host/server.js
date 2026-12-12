@@ -654,7 +654,7 @@ const finalizing = new Set();
 fastify.post("/api/upload/session/:uploadId/complete", async (request, reply) => {
   const uploadId = cleanId(request.params.uploadId);
   const completed = uploadHistory.find((item) => item.uploadId === uploadId);
-  if (completed) return { ok: true, upload: completed };
+  if (completed && belongsToDevice(completed, request.clientSession?.device.id)) return { ok: true, upload: completed };
   if (!uploadId || !resumableSessions.has(uploadId)) {
     reply.code(404);
     return { ok: false, error: "Upload session not found." };
@@ -760,13 +760,17 @@ fastify.post("/api/upload/session/:uploadId/complete", async (request, reply) =>
       fileCount: savedFiles.length,
       totalBytes,
       folder: session.folderName,
+      startedAt: session.createdAt,
       receivedAt: new Date().toISOString(),
+      mode: request.privateHttp ? "Private" : "Turbo",
       method: "chunk-stream",
       resumeEnabled: true,
-      verified: true,
+      verified: Boolean(expectedDigests),
     };
 
     session.status = "completed";
+    session.mode = record.mode;
+    session.verified = record.verified;
     session.updatedAt = new Date().toISOString();
     try {
       await persistSession(session);
@@ -782,7 +786,7 @@ fastify.post("/api/upload/session/:uploadId/complete", async (request, reply) =>
       fastify.log.warn({ error, uploadId }, "Unable to remove completed upload chunks");
     });
 
-    broadcast({ type: "files-received", upload: record });
+    deliverUpload(record);
     return { ok: true, upload: record };
   } catch (err) {
     fastify.log.error({ err, uploadId }, "Session finalize failed");
@@ -873,13 +877,15 @@ fastify.post("/api/upload", async (request, reply) => {
       totalBytes,
       folder: folderName,
       receivedAt: new Date().toISOString(),
+      mode: request.privateHttp ? "Private" : "Turbo",
+      verified: false,
     };
 
     uploadHistory.push(record);
     if (uploadHistory.length > 1000)
       uploadHistory.splice(0, uploadHistory.length - 1000);
 
-    broadcast({ type: "files-received", upload: record });
+    deliverUpload(record);
     return { ok: true, upload: record };
   } catch (err) {
     fastify.log.error({ err }, "Upload failed");
@@ -889,14 +895,17 @@ fastify.post("/api/upload", async (request, reply) => {
   }
 });
 
-fastify.get("/api/history", async () => ({
-  uploads: uploadHistory.slice(-200).reverse(),
+const belongsToDevice = (upload, id) => !id || upload.senderId === id || upload.targetId === id;
+
+fastify.get("/api/history", async (request) => ({
+  uploads: uploadHistory.filter((upload) => belongsToDevice(upload, request.clientSession?.device.id)).slice(-200).reverse(),
 }));
 
 fastify.post("/api/download-ticket", { bodyLimit: 8192 }, async (request, reply) => {
   if (request.privateHttp) return reply.code(403).send({ ok: false, error: "Private downloads require an authenticated request." });
   const id = cleanId(request.body?.uploadId);
-  const file = uploadHistory.find((entry) => entry.uploadId === id)?.files.find((entry) => entry.relativePath === request.body?.relativePath);
+  const file = uploadHistory.find((entry) => entry.uploadId === id && belongsToDevice(entry, request.clientSession?.device.id))
+    ?.files.find((entry) => entry.relativePath === request.body?.relativePath);
   if (!file) return reply.code(404).send({ ok: false, error: "File not found." });
   const now = Date.now();
   for (const [key, grant] of downloadGrants) if (grant.expiresAt <= now) downloadGrants.delete(key);
@@ -919,7 +928,7 @@ fastify.post("/api/client/private-download", { bodyLimit: 8192 }, async (request
 
 function sendDownload(request, reply, uploadId, filePath) {
   const upload = uploadHistory.find(
-    (u) => u.uploadId === uploadId,
+    (u) => u.uploadId === uploadId && belongsToDevice(u, request.clientSession?.device.id),
   );
   if (!upload) {
     reply.code(404);
@@ -973,7 +982,7 @@ const privateUpgrades = new WeakMap();
 const privateSockets = new WeakMap();
 const localHostUpgrades = new WeakSet();
 const localHostDevice = {
-  id: serverDeviceId, name: "This PC (Host)", online: true, trusted: true,
+  id: serverDeviceId, name: "This device (Host)", online: true, trusted: true,
   address: "127.0.0.1", userAgent: "NearShare host", pairedAt: serverStartedAt, lastSeenAt: serverStartedAt,
 };
 const clientMessageScopes = new Map([
@@ -1322,6 +1331,12 @@ function broadcast(msg, exceptId = null) {
   }
 }
 
+function deliverUpload(upload) {
+  for (const [id, socket] of sockets) {
+    if (id === serverDeviceId || belongsToDevice(upload, id)) send(socket, { type: "files-received", upload });
+  }
+}
+
 function forward(senderId, targetId, msg) {
   const tid = cleanId(targetId);
   if (tid && sockets.has(tid)) {
@@ -1441,6 +1456,8 @@ async function persistSession(session) {
     status: session.status,
     createdAt: session.createdAt,
     updatedAt: session.updatedAt,
+    mode: session.mode,
+    verified: session.verified,
     files: session.files.map((f) => ({
       originalName: f.originalName,
       relativePath: f.relativePath,
@@ -1786,10 +1803,12 @@ async function restoreUploadHistoryFromDisk() {
         fileCount: verified.length,
         totalBytes: verified.reduce((s, f) => s + f.bytes, 0),
         folder: entry.name,
+        startedAt: parsed.createdAt,
         receivedAt: parsed.updatedAt || parsed.createdAt || new Date().toISOString(),
+        mode: parsed.mode,
         method: "chunk-stream",
         resumeEnabled: true,
-        verified: true,
+        verified: parsed.verified === true && verified.length === parsed.files.length,
         restored: true,
       });
     } catch (err) {
@@ -1869,9 +1888,7 @@ const DISCOVERY_PORT = 8788;
 const DISCOVERY_MESSAGE = JSON.stringify({
   type: "nearshare-discover",
   port: PORT,
-  host: primary,
   name: serverDeviceName,
-  version: "2.1.0",
 });
 
 const beacon = dgram.createSocket("udp4");

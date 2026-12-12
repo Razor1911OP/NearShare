@@ -24,7 +24,8 @@
     "files": [
       "main.mjs",
       "preload.cjs",
-      "discovery.mjs"
+      "discovery.mjs",
+      "history.mjs"
     ],
     "extraResources": [
       {
@@ -39,6 +40,11 @@
     "win": {
       "target": "nsis",
       "icon": "../ui/public/icon-512.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": true,
+      "include": "build/installer.nsh"
     },
     "mac": {
       "target": [
