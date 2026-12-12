@@ -1,0 +1,227 @@
+import { discoverHost, hasNativeDiscovery } from "../files/native-files";
+import { toast } from "sonner";
+import { useEffect, useRef, useState } from "react";
+import { Link2, Loader2, X, Server, Radar } from "lucide-react";
+import { Action } from "@/components/ns/action";
+import { AppearanceButton } from "@/features/shell/appearance";
+import { useNearShare } from "../nearshare/store";
+import { useTransportContext } from "../nearshare/transport-provider";
+import { getServerBase, serverLabel } from "../nearshare/server-url";
+import { makeDeviceIdentity } from "../nearshare/protocol";
+import { ConnectionDiagnostics } from "./connection-diagnostics";
+import { readInvitationQr } from "./read-invitation-qr";
+
+const CODE_LENGTH = 6;
+
+export function ConnectSheet() {
+  const { connectOpen, closeConnect, connect } = useTransportContext();
+  const status = useNearShare((s) => s.status);
+  const error = useNearShare((s) => s.error);
+  const [digits, setDigits] = useState<string[]>(Array(CODE_LENGTH).fill(""));
+  const [server, setServer] = useState("");
+  const [name, setName] = useState("");
+  const [privateMode, setPrivateMode] = useState(false);
+  const [privateInvitation, setPrivateInvitation] = useState(false);
+  const [discovering, setDiscovering] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const qrInput = useRef<HTMLInputElement>(null);
+  const scanQr = async (file: File) => {
+    try {
+      const invitation = new URL(await readInvitationQr(file));
+      const params = new URLSearchParams(invitation.hash.slice(1));
+      const code = params.get("code") || "";
+      const validOrigin = ["http:", "https:"].includes(invitation.protocol) && !invitation.username && !invitation.password;
+      if (!validOrigin || !/^\/join\/?$/.test(invitation.pathname) || !/^\d{6}$/.test(code)) throw new Error("Invalid invitation.");
+      setServer(invitation.origin);
+      setDigits(code.split(""));
+      setPrivateMode(params.get("private") === "1");
+      setPrivateInvitation(params.get("private") === "1");
+    } catch {
+      toast.error("No valid NearShare invitation was found in that QR image.");
+    }
+  };
+
+  const cells = useRef<(HTMLInputElement | null)[]>([]);
+
+  useEffect(() => {
+    const panel = dialog.current;
+    if (!connectOpen) { panel?.close(); return; }
+    if (panel && !panel.open) panel.showModal();
+    const applyInvitation = (isOpening: boolean) => {
+      const params = new URLSearchParams(window.location.hash.slice(1));
+      const invitation = params.get("code");
+      const validCode = invitation && /^\d{6}$/.test(invitation) ? invitation : "";
+      if (!isOpening && !validCode) return;
+      setServer(validCode ? window.location.origin : getServerBase());
+      setName(makeDeviceIdentity().name);
+      setDigits(validCode ? validCode.split("") : Array(CODE_LENGTH).fill(""));
+      setPrivateMode(params.get("private") === "1");
+      setPrivateInvitation(params.get("private") === "1");
+      if (invitation) history.replaceState(null, "", location.pathname + location.search);
+      requestAnimationFrame(() => cells.current[0]?.focus());
+    };
+    const onHashChange = () => applyInvitation(false);
+    applyInvitation(true);
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, [connectOpen]);
+
+  const code = digits.join("");
+  useEffect(() => {
+    if (!connectOpen) return;
+    const onBack = (event: Event) => {
+      if (!event.defaultPrevented && Array.from(document.querySelectorAll("dialog[open]")).at(-1) === dialog.current && busy) {
+        event.preventDefault();
+      }
+    };
+    window.addEventListener("nearshare:back", onBack, true);
+    return () => window.removeEventListener("nearshare:back", onBack, true);
+  }, [busy, closeConnect, connectOpen]);
+
+  const setDigit = (index: number, value: string) => {
+    const chars = value.replace(/\D/g, "").split("");
+    if (!chars.length) {
+      setDigits((d) => d.map((c, i) => (i === index ? "" : c)));
+      return;
+    }
+    setDigits((d) => {
+      const next = [...d];
+      chars.forEach((ch, k) => {
+        if (index + k < CODE_LENGTH) next[index + k] = ch;
+      });
+      return next;
+    });
+    const focus = Math.min(index + chars.length, CODE_LENGTH - 1);
+    cells.current[focus]?.focus();
+  };
+
+  const submit = async () => {
+    if (code.length !== CODE_LENGTH || busy) return;
+    setBusy(true);
+    const ok = await connect({ code, server, name, privateMode });
+    setBusy(false);
+    if (ok) closeConnect();
+  };
+
+  return (
+    <dialog ref={dialog} role="dialog" aria-label="Connect to a NearShare host"
+      className="pairing-dialog surface-panel px-3 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:p-6"
+      onClose={closeConnect} onCancel={(event) => { if (busy) event.preventDefault(); }}>
+            <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-border-strong sm:hidden" />
+
+            <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-3">
+              <span className="grid h-10 w-10 place-items-center rounded-2xl bg-primary text-primary-foreground">
+                <Radar className="h-5 w-5" strokeWidth={1.9} />
+              </span>
+              <div className="min-w-0">
+                <h3 className="text-lg font-semibold tracking-tight">Connect to host</h3>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  Enter the 6-digit code shown on your NearShare host
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <AppearanceButton />
+                <button className="appearance-trigger" aria-label="Close pairing" disabled={busy} onClick={closeConnect}><X size={17} aria-hidden /></button>
+              </div>
+            </div>
+
+            <div className="mt-4 flex justify-between gap-1 sm:gap-2">
+              {digits.map((d, i) => (
+                <input
+                  key={i}
+                  ref={(el) => {
+                    cells.current[i] = el;
+                  }}
+                  value={d}
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  aria-label={`Pairing code digit ${i + 1}`}
+                  onChange={(e) => setDigit(i, e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Backspace" && !digits[i] && i > 0) cells.current[i - 1]?.focus();
+                    if (e.key === "Enter") void submit();
+                  }}
+                  onPaste={(e) => {
+                    e.preventDefault();
+                    setDigit(0, e.clipboardData.getData("text"));
+                  }}
+                  className="text-numeric h-12 w-full min-w-0 rounded-xl border border-border-strong bg-surface-sunken text-center text-xl font-semibold sm:h-14"
+                />
+              ))}
+            </div>
+
+            <div className="mt-3 grid gap-2">
+              <Field label="Host address" icon={Server}>
+                <input
+                  value={server}
+                  onChange={(e) => setServer(e.target.value)}
+                  placeholder={serverLabel()}
+                  aria-label="Host address"
+                  className="min-w-0 bg-transparent text-base outline-none placeholder:text-muted-foreground"
+                />
+              </Field>
+              <Field label="This device is called" icon={Link2}>
+                <input
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  aria-label="Device name"
+                  className="min-w-0 bg-transparent text-base outline-none"
+                />
+              </Field>
+            </div>
+            <label className="mt-2 flex min-h-12 items-center gap-2 text-sm">
+              <input type="checkbox" checked={privateMode} disabled={privateInvitation}
+                onChange={(event) => setPrivateMode(event.target.checked)} />
+              Use Private pairing
+            </label>
+
+            {error && status === "denied" && (
+              <p className="mt-4 rounded-2xl bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                {error}
+              </p>
+            )}
+
+            <Action variant="primary" className="min-h-12 w-full" onClick={submit} disabled={code.length !== CODE_LENGTH || busy}>
+              {busy && <Loader2 className="h-4 w-4 motion-safe:animate-spin" />}
+              {busy ? "Pairing…" : "Pair device"}
+            </Action>
+            <div className="mt-2 flex flex-wrap gap-2">
+            <Action size="sm" className="min-h-12" onClick={() => qrInput.current?.click()}>Scan host QR</Action>
+            <input ref={qrInput} type="file" accept="image/*" capture="environment" className="hidden"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                if (file) void scanQr(file);
+                event.target.value = "";
+              }} />
+            {hasNativeDiscovery() && <Action size="sm" className="min-h-12" disabled={discovering} onClick={async () => {
+              setDiscovering(true);
+              try { setServer((await discoverHost()).url); }
+              catch { toast.error("No NearShare host found. Enter its LAN address."); }
+              finally { setDiscovering(false); }
+            }}>{discovering ? "Listening…" : "Find LAN host"}</Action>}
+            </div>
+            <div className="mt-2"><ConnectionDiagnostics server={server} /></div>
+    </dialog>
+  );
+}
+
+function Field({
+  label,
+  icon: Icon,
+  children,
+}: {
+  label: string;
+  icon: typeof Server;
+  children: React.ReactNode;
+}) {
+  return (
+    <label className="pairing-field grid min-h-12 grid-cols-[auto_minmax(0,1fr)] items-center gap-2 rounded-xl border border-border-strong bg-surface-sunken px-3 py-2">
+      <Icon className="h-4 w-4 shrink-0 text-muted-foreground" strokeWidth={1.9} />
+      <span className="flex min-w-0 flex-col">
+        <span className="text-xs font-semibold text-muted-foreground">{label}</span>
+        {children}
+      </span>
+    </label>
+  );
+}

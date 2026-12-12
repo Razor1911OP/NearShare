@@ -1,64 +1,109 @@
-Near Share Web-App :
+# NearShare
 
-The browser-native cross-platform ecosystem for instant local connectivity.
+NearShare shares files, clipboard text and notes over the LAN. Fastify serves the Lovable dashboard as a Next.js static export and owns all sessions, presence and inbox files.
 
-🌍 Supported Platforms
-🪟 Windows
-🍎 macOS
-🐧 Linux
-🤖 Android
-🍏 iOS / iPadOS
-💻 Chromebooks
-🎮 Steam Deck
-🌐 Any modern browser supporting WebRTC
+## Web
 
-No installation required.
-
-⚡ Features :
-
-📁 High-Speed File Transfer :
-
-Peer-to-peer transfer whenever possible
-Automatic transport selection
-Parallel chunk streaming
-Large file support (multi-GB)
-Folder transfer
-Drag & Drop
-Transfer queue
-Resume interrupted transfers
-Integrity verification
-
-📡 Smart Device Discovery :
-
-Automatic LAN discovery
-QR pairing
-Pairing codes
-Manual IP fallback
-Trusted devices
-One-tap reconnect
-
-📝 Universal Notes :
-
-Send instant notes between nearby devices.
-
-Rich text
-Markdown
-Clipboard integration
-Device conversations
-Local-only storage
-Zero cloud dependency
-
-## Development
-
-Prefer working locally? You need Node.js and npm — [install with nvm](https://github.com/nvm-sh/nvm#installing-and-updating).
+With Node.js 24 and pnpm 11.25.0:
 
 ```sh
-git clone <this-repository-url>
-cd <repository-name>
-npm i
-npm run dev
+pnpm install --frozen-lockfile
+pnpm build
+pnpm start
 ```
-In Another Terminal , Type : 
+
+Open the local admin link printed by the host. Open the LAN address from a different device to enter the pairing code and request approval. When running `pnpm dev`, start the host separately and enter its URL from the Join page.
+
+The original `shared-inbox/` remains the default. Keep the session manifests beside the files to preserve history and resume data. Configure the host with `NEARSHARE_INBOX`, `NEARSHARE_UI_DIR`, `HOST`, `PORT` or `DEVICE_HOST`. Use `NEXT_PUBLIC_NEARSHARE_SERVER` for an optional build-time host URL.
+
+Resume by selecting the same files with the same sender and destination. Finalization needs space for both parts and assembled files. The default 2 GiB request and multipart cap is independent of chunked file size.
+
+## Desktop
+
+```sh
+pnpm desktop
+pnpm package:desktop --win
+pnpm package:desktop --mac
+pnpm package:desktop --linux
 ```
-node server-reference/server.js
+
+Build installers on their target OS. The tray opens the dashboard, sets start on login and selects an inbox. Folder changes take effect after restart. Development uses the repository inbox. Installed builds default to `Documents/NearShare/shared-inbox`. Select the original inbox from the tray to use it directly.
+
+Quit from the tray to release port 8787. The update client accepts an HTTPS feed through `NEARSHARE_UPDATE_URL`. Production updates need release metadata and signed platform installers.
+
+Use one host process per inbox. The desktop tray Settings entry switches roles. `NEARSHARE_PORT` selects the starting port for an isolated test. The transfer regression creates its own development host and inbox.
+
+## Mobile
+
+```sh
+pnpm mobile:sync android
+pnpm --filter @nearshare/mobile android
+pnpm mobile:sync ios
+pnpm --filter @nearshare/mobile ios
 ```
+
+Sync builds the client-only static export and generates the platform project if needed. For Android, use JDK 21, SDK Platform 36 and Build Tools 35.0.0. Build with Android Studio or run `gradlew.bat :app:assembleDebug` in `packages/mobile/android`. The debug APK is at `app/build/outputs/apk/debug/app-debug.apk`. For iOS, use macOS and a Capacitor 8-compatible Xcode version. Set the local-network usage description in Xcode and configure local networking for HTTP LAN hosts. Archive and sign in Xcode.
+
+Enter the host LAN URL and pairing code. Android share and folder imports stage files in the app cache before sending. Allow enough local space for those imports.
+
+## Platform capabilities
+
+| Capability | Web | Electron | Android | iOS |
+| --- | --- | --- | --- | --- |
+| Pairing | Code, QR link or image | Code or QR image | Code or QR image, device test pending | Code or QR image, device test pending |
+| Discovery | Live host roster | Live roster, embedded host UDP beacon | LAN UDP discovery and manual URL, device test pending | Manual host URL configured |
+| Folder send | Browser folder picker or recursive drop | Folder picker or recursive drop | Native folder picker, device test pending | WebView support needs testing |
+| Background transfer | Foreground, resumable | Tray keeps host running | Foreground, resumable | Foreground, resumable |
+| Share-sheet receive | — | — | Native Android intent bridge, device test pending | — |
+| Camera | — | — | System capture input, device test pending | System capture input, device test pending |
+| Notifications | In-app | In-app | In-app | In-app, device test pending |
+
+The Join sheet reads a QR image from the file picker or from the system camera where the device offers it. The system camera can also open the QR link in a browser. mDNS and OS-managed mobile background uploads are pending.
+
+## Verification
+
+Run `pnpm check` and `node scripts/verify-large-transfer.mjs`. The latter needs about 4.1 GiB of temporary space. It uploads 2 GiB + 17 bytes, checks resume after restart, then restarts and compares the downloaded byte count and SHA-256. It uses a separate inbox and port 18787.
+
+
+## Workspace dependencies
+
+- Host carries Fastify, Fastify multipart/static, ws, qrcode and qrcode-terminal from the original implementation.
+- UI carries React, Tailwind CSS, tw-animate-css, Framer Motion, Lucide, Sonner, clsx, tailwind-merge and Zustand from the Lovable project. Next.js 16.5 provides App Router static export. Tailwind PostCSS builds the styles. TypeScript and Node/React types check the port. Capacitor Core detects native platforms and exposes their bridge.
+- Shared uses hash-wasm for incremental SHA-256 in a browser worker. Private transfers use `@serenity-kit/opaque` 1.1.0 for code-authenticated key exchange, `@noble/hashes` 2.2.0 for HKDF key derivation, and `@noble/ciphers` 2.4.0 for authenticated encryption. [OPAQUE integration](https://opaque-auth.com/docs/get-started/add-to-existing-project) · [Noble hashes](https://github.com/paulmillr/noble-hashes) · [Noble ciphers](https://github.com/paulmillr/noble-ciphers)
+- The Join screen uses `@zxing/library` 0.23.0 to read invitation images when the browser barcode detector is unavailable. [ZXing library](https://www.npmjs.com/package/@zxing/library)
+- Desktop adds Electron 43 for the shell and utility process, electron-builder 26 for installers and electron-updater 6 for release updates.
+- Mobile uses Capacitor Core, CLI, Android and iOS 8.5 for platform configuration and sync. The Android share receiver and folder picker use native Android and Capacitor APIs.
+
+[Next.js static exports](https://nextjs.org/docs/app/guides/static-exports) · [Electron releases](https://releases.electronjs.org/) · [electron-builder updates](https://www.electron.build/docs/features/auto-update/) · [Capacitor 8 requirements](https://capacitorjs.com/docs/v8/getting-started/environment-setup)
+
+## Network diagnostics and recovery
+
+NearShare starts at TCP 8787 and tries the next 31 ports when the preferred port is occupied. The Host dashboard's QR and network details use the bound port. The automated diagnostics checks cover HTTP health, an authenticated WebSocket upgrade and a small upload and download. Browsers can hide the underlying cause of a network error. The classifier labels those cases as unclassified.
+
+Open **Network diagnostics** on the Join screen to check host reachability before pairing. Once paired, **Test connection** also checks the authenticated WebSocket and compares a 1 KiB upload/download byte for byte. **Copy diagnostic report** includes the tested address and the result of each check.
+
+On Windows, the Electron tray's **Allow LAN access through Windows Firewall** action requests elevation. It scopes the rule to the app executable, bound TCP port and local subnet. The diagnostics report shows the Windows network profile.
+
+When the host's IP address changes, pair again at the new URL. Choose the same file and destination, then enter the original upload ID under **Resume from another address**. Keep the upload ID private. A successful recovery keeps the saved chunks and their original chunk size. New large browser uploads request 8 MiB chunks and hash the file during transfer.
+
+For HTTP on Android, use the host's private IPv4 address. The WebView allows cleartext to loopback, and the Android bridge relays it over a Wi-Fi-bound socket. The app starts a data-sync foreground service for long uploads. If the system suspends the WebView or the app closes, reselect the same file to resume. Android targets SDK 36. [Local-network permission](https://developer.android.com/privacy-and-security/local-network-permission) · [Network security configuration](https://developer.android.com/privacy-and-security/security-config) · [Foreground service timeouts](https://developer.android.com/develop/background-work/services/fgs/timeout)
+
+Run `node --test scripts/network-diagnostics.test.mjs` for port fallback, diagnostics round-trip and error classification tests. Run `node scripts/verify-large-transfer.mjs` for chunk retries, restart recovery and a verified download.
+
+## Host and Join testing
+
+Open the local admin link printed by a foreground host or opened automatically by Electron Host mode. The link is a local credential. Refresh a two-minute code or regenerate it on the Host screen. A client opens the LAN address, enters the code or scans its QR, and waits for the host to approve. Each code can be used by one client. The tray's Settings entry switches between Host and Join on desktop. The mobile export opens Join.
+
+An isolated test can use a separate directory via NEARSHARE_INBOX. Keep the production inbox and its manifests in place. For test runners only, set NODE_ENV=test and NEARSHARE_DEV_ALLOW_SELF_PAIR=1. The switch is ignored in production.
+
+Run node --test scripts/nearshare-roles.test.mjs scripts/network-diagnostics.test.mjs and node scripts/verify-large-transfer.mjs. The transfer regression checks the authenticated development host with its own temporary inbox. Production desktop clients need a separate device to join the host.
+
+## Private transfers
+
+Enable **Require Private pairing** in Host mode before issuing an invitation. If you enter the code manually, select **Use Private pairing** on Join. An invitation QR carries this selection. To switch modes, resolve pending joins and remove existing clients first. A standalone or embedded host can also start in Private mode with `NEARSHARE_REQUIRE_PRIVATE=1`.
+
+The installed client can establish a Private session with an HTTP LAN host. In a browser, use a trusted secure origin for the Join page. A phone opening the host's regular HTTP URL can pair in standard mode. Private mode authenticates the code exchange and encrypts session traffic, including transfer metadata, files, notes and clipboard messages. Local inbox files are ordinary files on the host. Network addresses, request timing and traffic sizes remain visible.
+
+Private clients stream downloads into a native save destination on Windows or Android, or use the browser file picker where supported. A client without a supported save API can still send files. Android's native saver and background behavior require physical-device verification.
+
+Run `node --test scripts/nearshare-roles.test.mjs scripts/private-pairing.test.mjs` for invitation, approval, replay, revocation and encrypted framing tests. Run `node scripts/verify-large-transfer.mjs --private` to verify an encrypted 2 GiB + 17 byte transfer with restart, resume, restored history and streamed download.

@@ -1,0 +1,131 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { toast } from "sonner";
+import { useShallow } from "zustand/react/shallow";
+import { Inbox, MessageSquare, Send, Settings, Users, Radio } from "lucide-react";
+import { Action } from "@/components/ns/action";
+import { Panel } from "@/components/ns/panel";
+import { DeviceCard } from "@/features/devices/device-card";
+import { DeviceSheet } from "@/features/devices/device-sheet";
+import { SendScreen } from "@/features/files/drop-panel";
+import { TransfersPanel } from "@/features/transfers/transfers-panel";
+import { NotesPanel } from "@/features/notes/notes-panel";
+import { ClipboardPanel } from "@/features/clipboard/clipboard-panel";
+import { ConnectionDiagnostics } from "@/features/pairing/connection-diagnostics";
+import { useNearShare } from "@/features/nearshare/store";
+import { newId } from "@/features/nearshare/identity";
+import { getServerBase } from "@/features/nearshare/server-url";
+import { useTransportContext } from "@/features/nearshare/transport-provider";
+import { TopBar } from "./top-bar";
+import { AppearanceButton } from "./appearance";
+
+const screens = [
+  ["devices", "Devices", Users], ["send", "Send", Send], ["inbox", "Inbox", Inbox],
+  ["notes", "Notes", MessageSquare], ["settings", "Settings", Settings],
+] as const;
+type Screen = typeof screens[number][0];
+
+function fromLocation(): Screen {
+  return screens.find(([key]) => location.hash === "#" + key)?.[0] ?? "devices";
+}
+
+export function Workspace({ hostHub, inbox }: { hostHub?: ReactNode; inbox?: ReactNode }) {
+  const { host } = useTransportContext();
+  const { devices, dragging, remoteDrag, setActiveDevice, setDragging, bridge } = useNearShare(useShallow((state) => ({
+    devices: state.devices, dragging: state.dragging, remoteDrag: state.remoteDrag, setActiveDevice: state.setActiveDevice,
+    setDragging: state.setDragging, bridge: state.bridge,
+  })));
+  const [screen, setScreen] = useState<Screen>("devices");
+  const [showHost, setShowHost] = useState(false);
+  const [threadId, setThreadId] = useState<string | null>(null);
+  const dragSession = useRef<string | null>(null);
+  const lastMove = useRef(0);
+  const navigate = useCallback((next: Screen) => {
+    setScreen(next);
+    if (location.hash !== "#" + next) history.pushState(null, "", "#" + next);
+  }, []);
+  const showSend = useCallback(() => navigate("send"), [navigate]);
+  useEffect(() => {
+    const sync = () => setScreen(fromLocation());
+    sync();
+    window.addEventListener("popstate", sync);
+    return () => window.removeEventListener("popstate", sync);
+  }, []);
+  useEffect(() => {
+    const onBack = (event: Event) => {
+      if (event.defaultPrevented) return;
+      if (screen !== "devices") {
+        event.preventDefault();
+        navigate("devices");
+      } else if (useNearShare.getState().transfers.some((item) => item.state === "active") &&
+        !window.confirm("A transfer is still running. Leave NearShare?")) {
+        event.preventDefault();
+        toast("Transfer is still running");
+      }
+    };
+    window.addEventListener("nearshare:back", onBack);
+    return () => window.removeEventListener("nearshare:back", onBack);
+  }, [navigate, screen]);
+
+  const cancelDrag = () => {
+    if (dragSession.current) bridge?.send({ type: "cross-drag-cancel", sessionId: dragSession.current });
+    dragSession.current = null;
+    setDragging(false);
+  };
+
+  return <div className="ambient-field app-workspace min-h-dvh px-3 sm:px-6"
+    onDragEnter={(event) => {
+      if (!event.dataTransfer.types.includes("Files")) return;
+      setDragging(true);
+      if (!bridge || dragSession.current) return;
+      dragSession.current = newId();
+      bridge.send({ type: "cross-drag-start", sessionId: dragSession.current });
+    }}
+    onDragEnd={cancelDrag}
+    onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) cancelDrag(); }}
+    onDrop={cancelDrag}>
+    <TopBar />
+    {remoteDrag && <div className="pointer-events-none fixed z-50 max-w-[10rem] rounded-xl bg-surface-raised p-2 text-xs shadow"
+      role="status" style={{ left: "min(" + (remoteDrag.x * 100) + "vw, calc(100vw - 10rem))", top: "min(" + (remoteDrag.y * 100) + "vh, calc(100vh - 3rem))" }}>
+      {remoteDrag.name} is dragging files
+    </div>}
+    <div className="mx-auto max-w-[1100px]">
+      <nav className="workspace-nav" aria-label="Sections">
+        {screens.map(([key, label, Icon]) => <a key={key} href={"#" + key} aria-current={screen === key ? "page" : undefined}
+          onClick={(event) => { event.preventDefault(); navigate(key); }}>
+          <Icon aria-hidden size={18} /><span>{label}</span>
+        </a>)}
+      </nav>
+      <main className="space-y-4">
+        {hostHub && <div>
+          <Action variant="quiet" aria-expanded={showHost} aria-controls="workspace-host" onClick={() => setShowHost(!showHost)}>
+            <Radio size={16} aria-hidden /> Host Hub
+          </Action>
+          <div id="workspace-host" hidden={!showHost} className="mt-3">{hostHub}</div>
+        </div>}
+        <div hidden={screen !== "devices"}>
+          <Panel title="Nearby devices" hint={dragging ? "Release over a device to send" : "Select a device to share with it."}>
+            {devices.length ? <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,18rem),1fr))] gap-3">
+              {devices.map((d) => <DeviceCard key={d.id} device={d} dragging={dragging} onOpen={() => setActiveDevice(d.id)}
+                onMove={(x, y) => {
+                  if (!dragSession.current || Date.now() - lastMove.current < 60) return;
+                  lastMove.current = Date.now();
+                  bridge?.send({ type: "cross-drag-move", sessionId: dragSession.current, targetId: d.id, x, y });
+                }} onDrop={(files) => { if (files?.length) void bridge?.upload(files, d.id); }} />)}
+            </div> : <p className="rounded-xl bg-surface-sunken p-4 text-sm text-muted-foreground">Waiting for devices to join.</p>}
+          </Panel>
+        </div>
+        <div className="send-view" hidden={screen !== "send"}><SendScreen active={screen === "send"} onShare={showSend} /></div>
+        <div hidden={screen !== "inbox"}>{inbox ?? <TransfersPanel />}</div>
+        <div hidden={screen !== "notes"}><NotesPanel threadId={threadId} setThreadId={setThreadId} /></div>
+        <div hidden={screen !== "settings"} className="space-y-4">
+          <Panel title="Appearance" hint="Set your accent, theme and contrast." action={<AppearanceButton />} />
+          <ClipboardPanel />
+          {!host && <ConnectionDiagnostics server={getServerBase()} />}
+        </div>
+      </main>
+    </div>
+    <DeviceSheet onOpenNote={(id) => { setThreadId(id); navigate("notes"); }} />
+  </div>;
+}

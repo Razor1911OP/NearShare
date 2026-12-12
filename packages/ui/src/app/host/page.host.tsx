@@ -1,0 +1,210 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { Action } from "@/components/ns/action";
+import { Panel } from "@/components/ns/panel";
+import { Radio } from "lucide-react";
+import { AppearanceButton } from "@/features/shell/appearance";
+import { Workspace } from "@/features/shell/workspace";
+import { TransportProvider } from "@/features/nearshare/transport-provider";
+import { Toaster } from "@/components/ui/sonner";
+import type { HostUpload } from "@nearshare/shared/protocol";
+
+type HostState = {
+  instance: string;
+  code: string; expiresAt: number; lanUrl: string; addresses: string[]; inbox: string; approval: boolean; privatePairing: boolean;
+  pending: { id: string; device: { name: string }; expiresAt: number }[];
+  devices: { id: string; name: string; online: boolean }[];
+  transfers: { id: string; sender: string; updatedAt: string; files: { name: string; received: number; total: number }[] }[];
+};
+
+export default function HostPage() {
+  const [token, setToken] = useState("");
+  const [host, setHost] = useState<HostState>();
+  const [qr, setQr] = useState("");
+  const [uploads, setUploads] = useState<HostUpload[]>([]);
+  const [report, setReport] = useState("");
+  const [publicAdapters, setPublicAdapters] = useState<string[]>([]);
+  const [error, setError] = useState("");
+  const [now, setNow] = useState(0);
+
+  useEffect(() => {
+    const fromLauncher = new URLSearchParams(location.hash.slice(1)).get("admin");
+    if (fromLauncher) history.replaceState(null, "", location.pathname);
+    try {
+      if (fromLauncher) sessionStorage.setItem("nearshare:admin", fromLauncher);
+      setToken(fromLauncher || sessionStorage.getItem("nearshare:admin") || "");
+    } catch {
+      if (fromLauncher) setToken(fromLauncher);
+    }
+    setNow(Date.now());
+  }, []);
+
+  const request = useCallback(async (path: string, init: RequestInit = {}) => {
+    const headers = new Headers(init.headers);
+    headers.set("Authorization", `Bearer ${token}`);
+    if (init.body) headers.set("Content-Type", "application/json");
+    const response = await fetch(path, { ...init, headers, redirect: "error", cache: "no-store" });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+    return data;
+  }, [token]);
+
+  const refresh = useCallback(async () => {
+    const [state, history] = await Promise.all([request("/api/admin/state"), request("/api/history")]);
+    setNow(Date.now());
+    setHost(state);
+    setUploads(history.uploads);
+  }, [request]);
+
+  useEffect(() => {
+    if (!token) return;
+    let cancelled = false;
+    const update = () => {
+      if (!cancelled) void refresh().catch((issue) => {
+        if (!cancelled) { setHost(undefined); setError(issue.message); }
+      });
+    };
+    update();
+    const timer = setInterval(update, 1500);
+    return () => { cancelled = true; clearInterval(timer); };
+  }, [refresh, token]);
+
+  const code = host?.code;
+  useEffect(() => {
+    if (!code) return;
+    let active = true;
+    setQr("");
+    void request("/api/qr").then(({ qr }) => { if (active) setQr(qr); }).catch(() => {});
+    return () => { active = false; };
+  }, [code, request]);
+
+  const action = async (path: string, method = "POST", payload?: object) => {
+    setError("");
+    try {
+      await request(path, { method, ...(payload ? { body: JSON.stringify(payload) } : {}) });
+      await refresh();
+    } catch (issue) { setError(issue instanceof Error ? issue.message : "Host action failed."); }
+  };
+
+  if (!host) return <main className="ambient-field grid min-h-dvh place-items-center p-6">
+    <div className="fixed right-4 top-4"><AppearanceButton /></div>
+    <Panel title="NearShare host" hint="Open the dashboard from the local host launcher.">
+      {error && <p role="alert">{error}</p>}
+    </Panel>
+  </main>;
+
+  const seconds = Math.max(0, Math.ceil((host.expiresAt - now) / 1000));
+  const connected = host.devices.filter(({ online }) => online).length;
+  const hub = <div className="space-y-4">
+      {error && <p role="alert" className="text-destructive">{error}</p>}
+      <div className="grid gap-4 md:grid-cols-[1.35fr_1fr]">
+        <Panel title="Invite a device" hint="Scan the QR code or enter the code on the joining device.">
+          <div className="grid items-center gap-4 min-[430px]:grid-cols-[8rem_minmax(0,1fr)]">
+            <div className="mx-auto grid size-32 place-items-center rounded-xl bg-surface-sunken">
+              {seconds > 0 && qr ? <img src={qr} width={116} height={116} className="rounded-lg" alt="QR code for joining NearShare" /> : <Radio size={32} aria-hidden className="text-primary" />}
+            </div>
+            <div className="min-w-0 space-y-2">
+              <p className="font-mono text-3xl font-bold tracking-[0.12em] text-primary sm:text-4xl">{seconds > 0 ? host.code : "Expired"}</p>
+              <p className="text-sm">{seconds > 0 ? `Expires in ${seconds}s` : "Generate a new code to invite a device."}</p>
+              <p className="break-all text-sm text-muted-foreground">{host.lanUrl}</p>
+              <Action variant="primary" className="min-h-12" onClick={() => void action("/api/admin/code")}>Regenerate</Action>
+            </div>
+          </div>
+          <details className="mt-4 border-t border-border pt-2 text-sm">
+            <summary className="flex min-h-12 cursor-pointer items-center font-medium">Pairing settings</summary>
+            <label className="flex min-h-12 items-center gap-3">
+              <input type="checkbox" checked={host.privatePairing} onChange={(event) =>
+                void action("/api/admin/settings", "POST", { privatePairing: event.target.checked })} />
+              Require Private pairing
+            </label>
+            {host.addresses.filter((address) => address !== host.lanUrl).map((address) =>
+              <p key={address} className="break-all text-xs text-muted-foreground">{address}</p>)}
+          </details>
+        </Panel>
+        <Panel title="Connected devices">
+          <label className="mb-4 flex gap-2 text-sm">
+            <input type="checkbox" checked={host.approval} onChange={(event) =>
+              void action("/api/admin/settings", "POST", { approval: event.target.checked })} />
+            Approve each new device
+          </label>
+          {host.pending.length === 0 && host.devices.length === 0 && <p className="text-sm">Waiting for devices.</p>}
+          <ul className="space-y-2">
+            {host.pending.map((item) => <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+              <strong>{item.device.name} wants to join</strong>
+              <div className="flex gap-2">
+                <Action size="sm" onClick={() => void action(`/api/admin/pending/${item.id}`, "POST", { allow: true })}>Allow</Action>
+                <Action size="sm" onClick={() => void action(`/api/admin/pending/${item.id}`, "POST", { allow: false })}>Deny</Action>
+              </div>
+            </li>)}
+            {host.devices.map((device) => <li key={device.id} className="flex items-center justify-between gap-2 text-sm">
+              <span>{device.name} · {device.online ? "Online" : "Offline"}</span>
+              <Action size="sm" onClick={() => void action(`/api/admin/devices/${encodeURIComponent(device.id)}`, "DELETE")}>Remove</Action>
+            </li>)}
+          </ul>
+        </Panel>
+      </div>
+      <details className="surface-panel rounded-2xl p-4">
+       <summary className="flex min-h-12 cursor-pointer items-center font-semibold">Diagnostics</summary>
+        <div className="flex flex-wrap gap-2">
+          <Action size="sm" onClick={() => void request("/api/diagnostics").then((data) => {
+            const profiles: { adapter: string; profile: string }[] = data.networkProfiles ?? [];
+            setPublicAdapters(profiles.filter(({ profile }) => profile === "Public").map(({ adapter }) => adapter));
+            setReport(JSON.stringify(data, null, 2));
+          }).catch((issue) => setError(issue.message))}>Network details</Action>
+          <Action size="sm" onClick={() => void request("/api/admin/logs").then((data) => setReport(JSON.stringify(data, null, 2))).catch((issue) => setError(issue.message))}>Pairing audit</Action>
+        </div>
+        {publicAdapters.length > 0 && <p className="mt-2 text-sm">
+          Windows marks {publicAdapters.join(", ")} as a Public network. On a trusted LAN, use the NearShare tray’s firewall action to allow connections.
+        </p>}
+        {report && <pre className="mt-2 whitespace-pre-wrap break-all text-xs">{report}</pre>}
+        {report && <Action size="sm" onClick={async () => {
+          try { await navigator.clipboard.writeText(report); }
+          catch { setError("Could not copy the report. Select and copy the text above."); }
+        }}>Copy diagnostic report</Action>}
+      </details>
+    </div>;
+  const inbox = <div className="space-y-4">
+      <Panel title="Inbox" hint={host.inbox}>
+        {uploads.length === 0 ? <p className="text-sm">No completed transfers.</p> :
+          <ul className="space-y-2">{uploads.map((transfer) => <li key={transfer.uploadId} className="text-sm">
+            <strong>{transfer.senderName}</strong>
+            {transfer.files.map((file) => <Action key={file.relativePath} size="sm" className="max-w-full truncate" onClick={async () => {
+              try {
+                const { path } = await request("/api/download-ticket", {
+                  method: "POST", body: JSON.stringify({ uploadId: transfer.uploadId, relativePath: file.relativePath }),
+                });
+                location.assign(path);
+              } catch (issue) { setError(issue instanceof Error ? issue.message : "Download unavailable."); }
+            }}>{file.originalName}</Action>)}
+          </li>)}</ul>}
+      </Panel>
+      <Panel title="Incoming transfers">
+        {host.transfers.length === 0 ? <p className="text-sm">No uploads in progress.</p> :
+          <ul className="space-y-2">{host.transfers.map((transfer) => <li key={transfer.id} className="text-sm">
+            <strong>{transfer.sender}</strong>
+            {transfer.files.map((file) => <p key={file.name}>{file.name} · {file.received}/{file.total} chunks</p>)}
+          </li>)}</ul>}
+      </Panel>
+    </div>;
+  return <TransportProvider host={{ token, id: host.instance }}>
+    {connected ? <Workspace hostHub={hub} inbox={inbox} /> : <main className="ambient-field min-h-dvh p-4 sm:p-6">
+      <div className="mx-auto max-w-[1100px] space-y-4">
+        <header className="flex items-center justify-between gap-4">
+          <div>
+            <h1 className="text-2xl font-semibold sm:text-3xl">NearShare Host Hub</h1>
+            <p className="mt-1 flex items-center gap-2 text-sm text-muted-foreground"><span className="size-2 rounded-full bg-primary motion-safe:animate-pulse" aria-hidden /> Waiting for devices to join</p>
+          </div>
+          <AppearanceButton />
+        </header>
+        {hub}
+        <details className="surface-panel rounded-2xl p-4">
+          <summary className="flex min-h-12 cursor-pointer items-center font-semibold">Inbox and transfers</summary>
+          {inbox}
+        </details>
+      </div>
+    </main>}
+    <Toaster position="top-center" />
+  </TransportProvider>;
+}
+

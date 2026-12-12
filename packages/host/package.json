@@ -1,0 +1,20 @@
+{
+  "name": "@nearshare/host",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": "./server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "@serenity-kit/opaque": "1.1.0",
+    "@nearshare/shared": "workspace:*",
+    "@fastify/multipart": "^10.1.0",
+    "@fastify/static": "^10.1.2",
+    "fastify": "^5.11.0",
+    "qrcode": "^1.5.4",
+    "qrcode-terminal": "^0.12.0",
+    "ws": "^8.21.1"
+  }
+}

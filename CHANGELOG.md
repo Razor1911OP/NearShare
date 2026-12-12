@@ -1,0 +1,56 @@
+# Changelog
+
+## Appearance and workspace
+
+- Added Orange, Green, Cyan, Purple, Red, and Yellow accents with light, dark, and high-contrast modes.
+- Reworked the idle Host Hub and added loopback-authenticated Host participation in the existing file, clipboard, and note flows.
+- Added full-page Send and Inbox views, a touch-friendly file picker, a recipient dialog, and Android Back handling. Kept the existing chunk upload and resume formats.
+
+## Unreleased
+
+### A · Workspace and host
+
+Moved Fastify into the pnpm workspace, kept the inbox in place and restored the existing 7.59 GB record. Added atomic session manifest writes and chunk-length checks. The host resumed and downloaded a new 2 GiB + 17-byte test file across restarts with a matching SHA-256.
+
+### B · Static Lovable UI
+
+Ported the dashboard to Next.js App Router and removed the old build entry points. Added folder staging, a pairing QR, host diagnostics, a worker for incremental SHA-256 and a LAN-compatible device ID. Retained local drag work in the repository. The static export and TypeScript build passed. A Chrome smoke test paired through the exported UI and uploaded 2 GiB + 17 bytes and matched the host digest through its SHA-256 worker. Two physical devices and full cross-screen drag preview parity remain pending.
+
+### C · Desktop
+
+Added an Electron embedded host, tray, inbox picker, start on login, update-feed support and installer configuration. Built and installed the unsigned Windows x64 NSIS package with Electron 43.9.2. The installed host paired on an isolated port, resumed a 2 GiB + 17-byte transfer across restarts, and streamed the file back with matching SHA-256. Signed updates and phone acceptance remain pending.
+
+### D and E · Mobile
+
+Added Capacitor project sync, Android share receive and folder selection, and iOS build configuration. Native device tests, in-app QR scanning, mDNS and OS-managed mobile uploads remain pending.
+
+### F · Regression checks
+
+Added an isolated large-file smoke test and verified the existing history through the moved host.
+
+
+### Network diagnostics and transfer recovery
+
+- Added IPv4 binding, free-port fallback, health and diagnostic routes, and dynamic LAN and QR addresses.
+- Added HTTP, WebSocket and transfer probes, report copying, and Windows profile and firewall controls.
+- Added Android Wi-Fi routing, local HTTP restrictions and a foreground transfer service. Capacitor sync passed. Android SDK compilation and on-device behavior remain unverified.
+- Increased new large browser chunks to 8 MiB, overlapped hashing with transfer, made duplicate chunk writes atomic and added recovery by upload ID after address changes.
+- Removed the seeded UI data and narrowed store subscriptions. Windows Chrome passed all diagnostics and 20 tab switches without a stuck selection. Native icon and animated background work remains pending.
+
+### Host and Client roles
+
+- Added the local authenticated Host dashboard and separate Join route. Pairing uses short-lived, single-use codes, default approval, throttling, client tokens and token-authenticated WebSockets.
+- Added client revocation, Windows Safe Storage and Android Keystore integration. Kept client recovery, transfer manifests and inbox history behind client authentication.
+- Verified role boundaries, QR invitation contents, expiry and reuse rejection, IP throttling, WebSocket revocation and a verified 2 GiB + 17 byte transfer on Windows. Android bundle sync passed. Physical Android and Private transfer encryption remain open.
+- Restored client connection diagnostics after the role split. Windows Chrome verified fallback QR decoding, approval, all three diagnostic stages and live revocation. The Windows x64 package passed Host fallback-port and client session re-launch tests.
+- Built a client-only Next.js export for Android. Capacitor sync verified that the host route and its JavaScript are absent. Native compilation and physical-device tests remain open.
+- Added protocol tests for code-authenticated OPAQUE key exchange, encrypted 8 MiB records and stream framing across fragmented reads.
+
+### Private transfer integration
+
+- Added the Host Private setting and matching Join flow. Private invitations require OPAQUE, preserve single-use codes and host approval, and deliver session credentials in an authenticated encrypted reply.
+- Applied session encryption and replay protection to HTTP and WebSocket traffic. Private downloads stream authenticated records through the same host inbox without changing its file format or recovery manifests.
+- Verified encrypted pairing, diagnostics and secure session restoration with the packaged Windows executable. The Private HTTP regression resumed, restored and downloaded 2 GiB + 17 bytes with matching SHA-256. Revoking a client interrupted an in-flight Private download.
+- Compiled the client-only Android debug APK on Windows with JDK 21, Android SDK 36 and Build Tools 35.0.0. Verified its package ID, APK signature and Join-only route assets. Android now closes and discards incomplete Private destinations when the app is destroyed, where the document provider permits deletion.
+- Enforced client scopes on HTTP routes and WebSocket messages. The Join UI checks whether the host requires Private pairing before submitting a standard code and rejects redirects during pairing.
+- Verified the Windows native Save As flow with a Private file spanning two authenticated records. The saved 8 MiB + 23 byte file matched the original SHA-256.

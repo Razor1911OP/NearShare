@@ -1,0 +1,291 @@
+import { app, BrowserWindow, Tray, Menu, dialog, nativeImage, utilityProcess, ipcMain, safeStorage } from "electron";
+import updater from "electron-updater";
+import { mkdir, open, readFile, writeFile, rename, rm } from "node:fs/promises";
+import { homedir } from "node:os";
+import { dirname, join, resolve, extname, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import { execFile } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import { createServer } from "node:http";
+import { createReadStream } from "node:fs";
+import { once } from "node:events";
+
+const root = fileURLToPath(new URL("../../", import.meta.url));
+const bundle = app.isPackaged ? join(process.resourcesPath, "ui") : join(root, "packages/ui/out");
+const icon = app.isPackaged ? join(process.resourcesPath, "icon.png") : join(root, "packages/ui/public/icon-192.png");
+const settings = join(app.getPath("userData"), "settings.json");
+let host;
+let joinServer;
+let window;
+let tray;
+let quitting = false;
+
+async function start() {
+  await mkdir(dirname(settings), { recursive: true });
+  let config = {};
+  try {
+    config = JSON.parse(await readFile(settings, "utf8"));
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+  if (process.argv.includes("--host")) config.mode = "host";
+  if (process.argv.includes("--join")) config.mode = "join";
+  if (!["host", "join"].includes(config.mode)) {
+    const { response } = await dialog.showMessageBox({
+      type: "question", buttons: ["Host a session", "Join a session", "Quit"],
+      defaultId: 0, cancelId: 2, message: "How will you use NearShare?",
+    });
+    if (response === 2) return app.quit();
+    config.mode = response === 0 ? "host" : "join";
+    await writeFile(settings, JSON.stringify(config));
+  }
+  if (config.mode === "join") {
+    await startClient(config);
+    return;
+  }
+  const inbox = process.env.NEARSHARE_INBOX || config.inbox || (
+    app.isPackaged ? join(app.getPath("documents"), "NearShare", "shared-inbox") : join(root, "shared-inbox")
+  );
+  host = utilityProcess.fork(fileURLToPath(import.meta.resolve("@nearshare/host")), [], {
+    env: { ...process.env, ...(app.isPackaged ? { NODE_ENV: "production" } : {}), PORT: process.env.NEARSHARE_PORT || process.env.PORT || "", NEARSHARE_UI_DIR: bundle, NEARSHARE_INBOX: inbox },
+    serviceName: "NearShare host",
+  });
+
+  const { port, adminToken } = await new Promise((resolve, reject) => {
+    const deadline = setTimeout(() => reject(new Error("Host startup timed out.")), 20_000);
+    host.once("message", (message) => {
+      clearTimeout(deadline);
+      if (message?.type === "nearshare-ready" && Number.isInteger(message.port)) resolve(message);
+      else reject(new Error("Host failed to start."));
+    });
+    host.once("exit", (code) => {
+      clearTimeout(deadline);
+      reject(new Error(`Host exited (${code}). Check the host startup logs.`));
+      if (window && !quitting) {
+        dialog.showErrorBox("NearShare host stopped", "Restart NearShare to reconnect.");
+      }
+    });
+  });
+  const origin = new URL(`http://127.0.0.1:${port}`).origin;
+
+  window = new BrowserWindow({ width: 1280, height: 820, icon, show: false,
+    webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, backgroundThrottling: false },
+  });
+  window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  window.webContents.on("will-navigate", (event, url) => {
+    if (new URL(url).origin !== origin) event.preventDefault();
+  });
+  window.on("close", (event) => {
+    if (quitting) return;
+    event.preventDefault();
+    window.hide();
+  });
+  await window.loadURL(`${origin}/host#admin=${encodeURIComponent(adminToken)}`);
+  if (!process.argv.includes("--hidden")) window.show();
+
+  const show = () => { window.show(); window.focus(); };
+  tray = new Tray(nativeImage.createFromPath(icon).resize({ width: 20, height: 20 }));
+  tray.setToolTip("NearShare");
+  tray.on("double-click", show);
+
+  const linux = process.platform === "linux";
+  const autostart = join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "autostart/nearshare.desktop");
+  const login = () => linux ? Boolean(config.login) : app.getLoginItemSettings().openAtLogin;
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: "Open NearShare", click: show },
+    { label: "Settings · Switch to Join", click: () => void switchRole(config, "join") },
+    { label: "Allow LAN access through Windows Firewall…", visible: process.platform === "win32", click: async () => {
+      let publicNetwork = false;
+      try {
+        const report = await (await fetch(origin + "/api/diagnostics", {
+          headers: { Authorization: `Bearer ${adminToken}` }, signal: AbortSignal.timeout(4000),
+        })).json();
+        publicNetwork = report.networkProfiles.some(({ profile }) => profile === "Public");
+      } catch {}
+      const { response } = await dialog.showMessageBox(window, {
+        type: publicNetwork ? "warning" : "question",
+        buttons: ["Cancel", "Allow local devices"],
+        defaultId: 0,
+        cancelId: 0,
+        message: publicNetwork ? "Windows reports a Public network." : "Allow NearShare through Windows Firewall?",
+        detail: `This permits devices on your local subnet to reach NearShare TCP port ${port}. Continue only on a network you trust.`,
+      });
+      if (response !== 1) return;
+      try {
+        await allowWindowsLan(port);
+        await dialog.showMessageBox(window, { message: `Windows Firewall allows NearShare TCP port ${port} from your local subnet.` });
+      } catch (error) {
+        dialog.showErrorBox("Firewall rule unavailable", error.message);
+      }
+    }},
+    { label: "Choose inbox folder…", click: async () => {
+      const result = await dialog.showOpenDialog(window, { properties: ["openDirectory"], defaultPath: inbox });
+      if (result.canceled) return;
+      config.inbox = result.filePaths[0];
+      await writeFile(settings, JSON.stringify(config));
+      await dialog.showMessageBox(window, { message: "The new inbox will be used after NearShare restarts." });
+    }},
+    { label: "Start on login", type: "checkbox", visible: app.isPackaged, checked: login(), click: async (item) => {
+      if (!linux) {
+        app.setLoginItemSettings({ openAtLogin: item.checked, args: ["--hidden"] });
+        return;
+      }
+      if (item.checked) {
+        await mkdir(dirname(autostart), { recursive: true });
+        const executable = process.env.APPIMAGE || process.execPath;
+        const quoted = executable.replace(/[\\`"$]/g, "\\$&").replaceAll("%", "%%");
+        await writeFile(autostart, `[Desktop Entry]\nType=Application\nName=NearShare\nExec="${quoted}" --hidden\n`);
+      } else {
+        await rm(autostart, { force: true });
+      }
+      config.login = item.checked;
+      await writeFile(settings, JSON.stringify(config));
+    }},
+    { label: "Quit", click: () => app.quit() },
+  ]));
+
+  if (app.isPackaged && process.env.NEARSHARE_UPDATE_URL) {
+    const feed = new URL(process.env.NEARSHARE_UPDATE_URL);
+    if (feed.protocol !== "https:") throw new Error("The update feed requires HTTPS.");
+    updater.autoUpdater.setFeedURL({ provider: "generic", url: feed.href });
+    updater.autoUpdater.checkForUpdatesAndNotify().catch(console.error);
+  }
+}
+
+async function switchRole(config, mode) {
+  await writeFile(settings, JSON.stringify({ ...config, mode }));
+  app.relaunch({ args: process.argv.slice(app.isPackaged ? 1 : 2).filter((arg) => !["--host", "--join", "--hidden"].includes(arg)) });
+  app.quit();
+}
+
+async function startClient(config) {
+  const types = { ".html": "text/html", ".js": "application/javascript", ".css": "text/css", ".png": "image/png", ".svg": "image/svg", ".woff2": "font/woff2", ".ico": "image/x-icon", ".txt": "text/plain" };
+  const webRoot = resolve(bundle);
+  joinServer = createServer((request, reply) => {
+    try {
+      const pathname = decodeURIComponent(new URL(request.url, "http://localhost").pathname);
+      if (/^\/host(?:[/.]|$)/.test(pathname) || pathname.startsWith("/api/")) {
+        reply.writeHead(404).end();
+        return;
+      }
+      const file = resolve(webRoot, "." + (pathname === "/" || pathname === "/join" ? "/join.html" : pathname));
+      if (!file.startsWith(webRoot + sep)) { reply.writeHead(404).end(); return; }
+      const stream = createReadStream(file);
+      stream.once("error", () => { if (!reply.headersSent) reply.writeHead(404).end(); else reply.destroy(); });
+      stream.once("open", () => {
+        reply.setHeader("Content-Type", types[extname(file)] || "application/octet-stream");
+        stream.pipe(reply);
+      });
+    } catch { reply.writeHead(400).end(); }
+  });
+  joinServer.listen(0, "127.0.0.1");
+  await once(joinServer, "listening");
+  const origin = `http://127.0.0.1:${joinServer.address().port}`;
+  const vault = join(app.getPath("userData"), "client-session.bin");
+  const trusted = (event) => event.sender === window?.webContents && new URL(event.senderFrame.url).origin === origin;
+  let vaultWrite = Promise.resolve();
+  async function writeVault(value) {
+    if (value === null) { await rm(vault, { force: true }); return; }
+    const encrypted = await safeStorage.encryptStringAsync(value);
+    const temporary = vault + ".tmp";
+    await writeFile(temporary, encrypted);
+    await rename(temporary, vault);
+  }
+  ipcMain.handle("nearshare:vault-read", async (event) => {
+    if (!trusted(event) || !await safeStorage.isAsyncEncryptionAvailable()) return null;
+    try {
+      await vaultWrite;
+      const data = await safeStorage.decryptStringAsync(await readFile(vault));
+      return data.result;
+    } catch { return null; }
+  });
+  ipcMain.handle("nearshare:vault-write", async (event, value) => {
+    if (!trusted(event)) return;
+    if (value !== null && (typeof value !== "string" || value.length >= 8192 || !await safeStorage.isAsyncEncryptionAvailable())) return;
+    const pending = vaultWrite.catch(() => {}).then(() => writeVault(value));
+    vaultWrite = pending;
+    await pending;
+  });
+  ipcMain.handle("nearshare:download", (event, input) => {
+    if (!trusted(event) || typeof input !== "string") return;
+    const url = new URL(input);
+    if (!["http:", "https:"].includes(url.protocol) || !url.pathname.startsWith("/api/download/") || !url.searchParams.has("ticket")) return;
+    window.webContents.downloadURL(url.href);
+  });
+  const privateDownloads = new Map();
+  async function finishPrivateDownload(id, complete) {
+    const output = privateDownloads.get(id);
+    if (!output) return;
+    privateDownloads.delete(id);
+    try {
+      await output.file.close();
+      if (complete) await rename(output.partial, output.destination);
+    } finally {
+      await rm(output.partial, { force: true });
+    }
+  }
+  ipcMain.handle("nearshare:private-download-start", async (event, name) => {
+    if (!trusted(event) || typeof name !== "string" || privateDownloads.size >= 4) throw new Error("Cannot start the Private download.");
+    const { filePath, canceled } = await dialog.showSaveDialog(window, {
+      defaultPath: name.replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").slice(0, 240) || "NearShare file",
+    });
+    if (canceled || !filePath) return null;
+    const id = randomUUID();
+    const partial = join(dirname(filePath), `.nearshare-${id}.partial`);
+    const file = await open(partial, "wx", 0o600);
+    privateDownloads.set(id, { file, partial, destination: filePath });
+    return id;
+  });
+  ipcMain.handle("nearshare:private-download-write", async (event, id, bytes) => {
+    const output = privateDownloads.get(id);
+    if (!trusted(event) || !output || !(bytes instanceof Uint8Array) || bytes.byteLength > 8 * 1024 ** 2) {
+      throw new Error("Cannot write the Private download.");
+    }
+    await output.file.writeFile(bytes);
+  });
+  ipcMain.handle("nearshare:private-download-finish", async (event, id, complete) => {
+    if (trusted(event)) await finishPrivateDownload(id, complete === true);
+  });
+  window = new BrowserWindow({ width: 1140, height: 760, icon, show: !process.argv.includes("--hidden"),
+    webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, preload: fileURLToPath(new URL("./preload.cjs", import.meta.url)) },
+  });
+  window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  window.webContents.on("will-navigate", (event, url) => {
+    if (new URL(url).origin !== origin) event.preventDefault();
+  });
+  window.on("closed", () => {
+    void Promise.allSettled([...privateDownloads.keys()].map((id) => finishPrivateDownload(id, false))).finally(() => app.quit());
+  });
+  await window.loadURL(`${origin}/join`);
+  tray = new Tray(nativeImage.createFromPath(icon).resize({ width: 20, height: 20 }));
+  tray.setToolTip("NearShare client");
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: "Open NearShare", click: () => { window.show(); window.focus(); } },
+    { label: "Settings · Switch to Host", click: () => void switchRole(config, "host") },
+    { label: "Quit", click: () => app.quit() },
+  ]));
+}
+
+function allowWindowsLan(port) {
+  const program = process.execPath.replaceAll("'", "''");
+  const identity = createHash("sha256").update(process.execPath.toLowerCase()).digest("hex").slice(0, 12);
+  const rule = `NearShare-${port}-${identity}`;
+  const script = `$ErrorActionPreference = 'Stop'; if (-not (Get-NetFirewallRule -Name '${rule}' -ErrorAction SilentlyContinue)) { New-NetFirewallRule -Name '${rule}' -DisplayName 'NearShare TCP ${port}' -Direction Inbound -Action Allow -Protocol TCP -LocalPort ${port} -RemoteAddress LocalSubnet -Program '${program}' -Profile Any | Out-Null } else { Enable-NetFirewallRule -Name '${rule}' }`;
+  const encoded = Buffer.from(script, "utf16le").toString("base64");
+  const elevate = `$ErrorActionPreference = 'Stop'; $p = Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ArgumentList '-NoProfile -NonInteractive -EncodedCommand ${encoded}'; exit $p.ExitCode`;
+  return new Promise((resolve, reject) => {
+    execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", elevate], { windowsHide: true },
+      (error) => error ? reject(new Error("Windows did not create the rule. Confirm the administrator prompt and try again.")) : resolve());
+  });
+}
+
+if (!app.requestSingleInstanceLock()) app.quit();
+else {
+  app.on("second-instance", () => { window?.show(); window?.focus(); });
+  app.on("activate", () => window?.show());
+  app.on("before-quit", () => { quitting = true; host?.kill(); joinServer?.close(); });
+  app.whenReady().then(start).catch((error) => {
+    dialog.showErrorBox("NearShare could not start", error.message);
+    app.quit();
+  });
+}

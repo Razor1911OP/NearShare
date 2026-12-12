@@ -1,0 +1,55 @@
+{
+  "name": "@nearshare/desktop",
+  "productName": "NearShare",
+  "version": "0.1.0",
+  "description": "NearShare LAN file sharing host",
+  "author": "NearShare",
+  "private": true,
+  "type": "module",
+  "main": "main.mjs",
+  "scripts": {
+    "start": "electron .",
+    "package": "electron-builder --publish never"
+  },
+  "dependencies": {
+    "@nearshare/host": "workspace:*",
+    "electron-updater": "^6.8.12"
+  },
+  "devDependencies": {
+    "electron": "43.9.2",
+    "electron-builder": "^26.15.3"
+  },
+  "build": {
+    "appId": "com.nearshare.desktop",
+    "files": [
+      "main.mjs",
+      "preload.cjs"
+    ],
+    "extraResources": [
+      {
+        "from": "../ui/out",
+        "to": "ui"
+      },
+      {
+        "from": "../ui/public/icon-192.png",
+        "to": "icon.png"
+      }
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "../ui/public/icon-512.png"
+    },
+    "mac": {
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "icon": "../ui/public/icon-512.png"
+    },
+    "linux": {
+      "target": "AppImage",
+      "icon": "../ui/public/icon-512.png",
+      "category": "Network"
+    }
+  }
+}

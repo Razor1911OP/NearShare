@@ -1,0 +1,192 @@
+import assert from "node:assert/strict";
+import { createHash, randomUUID } from "node:crypto";
+import { spawn } from "node:child_process";
+import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, basename, join } from "node:path";
+import { once } from "node:events";
+import { startPrivatePairing } from "../packages/shared/private-pairing.mjs";
+import { openPairingReply } from "../packages/shared/private-record.mjs";
+import { privateFetch } from "../packages/shared/private-fetch.mjs";
+
+const temp = await realpath(tmpdir());
+const inbox = await mkdtemp(join(temp, "nearshare-transfer-check-"));
+const port = 18787;
+const base = `http://127.0.0.1:${port}`;
+const bytes = 2 * 1024 ** 3 + 17;
+const privateMode = process.argv.includes("--private");
+const metadata = {
+  senderId: randomUUID(),
+  preferredChunkSize: 8 * 1024 ** 2,
+  files: [{ name: "test.bin", relativePath: "nested/test.bin", size: bytes }],
+};
+let host;
+let token;
+let admin;
+let sessionKey;
+
+async function request(path, options) {
+  const headers = new Headers(options?.headers);
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+  const response = sessionKey && token !== admin
+    ? await privateFetch(base + path, { ...options, headers }, { token, sessionKey })
+    : await fetch(base + path, { ...options, headers });
+  assert.equal(response.ok, true, `${path} returned ${response.status}`);
+  return response;
+}
+
+async function start() {
+  const link = join(inbox, `admin-${randomUUID()}.txt`);
+  host = spawn(process.execPath, ["packages/host/server.js"], {
+    env: {
+      ...process.env, PORT: String(port), HOST: "127.0.0.1", NEARSHARE_INBOX: inbox, NEARSHARE_ADMIN_LINK_FILE: link,
+      LOG_LEVEL: "warn", NODE_ENV: "test", NEARSHARE_DEV_ALLOW_SELF_PAIR: "1", NEARSHARE_TEST_PRIVATE_PAIRING: privateMode ? "1" : "",
+    },
+    stdio: ["ignore", "ignore", "inherit"],
+    windowsHide: true,
+  });
+  let startupError;
+  host.once("error", (error) => { startupError = error; });
+  for (let attempt = 0; attempt < 100; attempt++) {
+    if (startupError) throw startupError;
+    if (host.exitCode !== null) throw new Error("Test host exited before startup.");
+    try {
+      admin = new URLSearchParams(new URL(await readFile(link, "utf8")).hash.slice(1)).get("admin");
+      token = admin;
+      await request("/api/admin/settings", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ approval: false }),
+      });
+      token = await pair(metadata.senderId);
+      return;
+    } catch {}
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error("Test host did not start.");
+}
+
+async function pair(deviceId) {
+  const { code } = await (await fetch(base + "/api/admin/state", { headers: { Authorization: `Bearer ${admin}` } })).json();
+  if (privateMode) {
+    const post = async (path, body) => {
+      const response = await fetch(base + path, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+      });
+      assert.equal(response.ok, true, `${path} returned ${response.status}`);
+      return response.json();
+    };
+    const client = await startPrivatePairing(code);
+    const challenge = await post("/api/pair/private/start", { startLoginRequest: client.startLoginRequest, deviceId });
+    const result = client.finish(challenge.invitationId, challenge.loginResponse);
+    assert.ok(result);
+    const reply = await post("/api/pair/private/finish", {
+      challengeId: challenge.challengeId, finishLoginRequest: result.finishLoginRequest,
+    });
+    const grant = openPairingReply(result.sessionKey, challenge.challengeId, reply.protected);
+    assert.ok(grant.token);
+    sessionKey = result.sessionKey;
+    return grant.token;
+  }
+  const result = await (await request("/api/pair", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code, deviceId }),
+  })).json();
+  assert.ok(result.token);
+  return result.token;
+}
+
+async function stop() {
+  if (!host?.pid || host.exitCode !== null || host.signalCode !== null) return;
+  const exit = once(host, "exit");
+  host.kill();
+  await exit;
+}
+
+async function session(body) {
+  return (await request("/api/upload/session/start", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  })).json();
+}
+
+console.log("Isolated test inbox:", inbox);
+try {
+  await start();
+  const { uploadId, chunkSize, files } = await session(metadata);
+  assert.equal(chunkSize, metadata.preferredChunkSize);
+  const endpoint = `/api/upload/session/${uploadId}`;
+  const expected = createHash("sha256");
+  const block = Buffer.alloc(chunkSize, 37);
+  const total = files[0].totalChunks;
+
+  async function put(index) {
+    const data = block.subarray(0, Math.min(chunkSize, bytes - index * chunkSize));
+    await request(`${endpoint}/chunk?fileIndex=0&chunkIndex=${index}`, {
+      method: "PUT", headers: { "Content-Type": "application/octet-stream" }, body: data,
+    });
+  }
+
+  await Promise.all([put(0), put(1), put(2), put(3), put(0)]);
+  await stop();
+  await start();
+  const resumed = await session({ ...metadata, preferredChunkSize: 2 * 1024 ** 2, resumeUploadId: uploadId });
+  assert.equal(resumed.resumed, true);
+  assert.equal(resumed.chunkSize, chunkSize);
+  assert.deepEqual(resumed.files[0].uploadedChunks, [0, 1, 2, 3]);
+  const otherSender = randomUUID();
+  token = await pair(otherSender);
+  const recovered = await session({ ...metadata, senderId: otherSender, resumeUploadId: uploadId, recover: true });
+  assert.equal(recovered.uploadId, uploadId);
+  assert.deepEqual(recovered.files[0].uploadedChunks, [0, 1, 2, 3]);
+  for (let index = 4; index < total; index += 4) {
+    await Promise.all(Array.from({ length: Math.min(4, total - index) }, (_, offset) => put(index + offset)));
+  }
+  for (let index = 0; index < total; index++) {
+    expected.update(block.subarray(0, Math.min(chunkSize, bytes - index * chunkSize)));
+  }
+  const digest = expected.digest("hex");
+  const { upload } = await (await request(endpoint + "/complete", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sha256s: [digest] }),
+  })).json();
+  assert.equal(upload.files[0].sha256, digest);
+
+  // A fresh host must restore history and stream the completed file from disk.
+  await stop();
+  await start();
+  const fetchDownload = () => privateMode
+    ? request("/api/client/private-download", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ uploadId, relativePath: "nested/test.bin" }),
+    })
+    : request(`/api/download/${uploadId}/${encodeURIComponent("nested/test.bin")}`);
+  const file = await fetchDownload();
+  const received = createHash("sha256");
+  let size = 0;
+  for await (const part of file.body) {
+    size += part.byteLength;
+    received.update(part);
+  }
+  assert.equal(size, bytes);
+  assert.equal(received.digest("hex"), digest);
+  if (privateMode) {
+    const interrupted = (await fetchDownload()).body.getReader();
+    try {
+      assert.equal((await interrupted.read()).value.byteLength, chunkSize);
+      const removal = await fetch(base + "/api/admin/devices/" + encodeURIComponent(metadata.senderId), {
+        method: "DELETE", headers: { Authorization: `Bearer ${admin}` },
+      });
+      assert.equal(removal.status, 200);
+      await assert.rejects(async () => {
+        while (!(await interrupted.read()).done) { /* Drain records already in flight. */ }
+      });
+      console.log("PASS: revoking the client interrupted its in-flight Private download");
+    } finally {
+      await interrupted.cancel().catch(() => {});
+      interrupted.releaseLock();
+    }
+  }
+  console.log(`PASS: ${privateMode ? "Private HTTP, " : ""}resumed after restart, assembled, restored history, downloaded and verified ${size} bytes`);
+} finally {
+  await stop();
+  const resolved = await realpath(inbox);
+  if (dirname(resolved) === temp && basename(resolved).startsWith("nearshare-transfer-check-")) {
+    await rm(resolved, { recursive: true });
+  }
+}

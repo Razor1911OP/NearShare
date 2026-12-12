@@ -1,0 +1,23 @@
+{
+  "name": "@nearshare/shared",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "exports": {
+    "./upload": "./upload.ts",
+    "./paths": "./paths.mjs",
+    "./protocol": "./protocol.ts",
+    "./private-pairing": "./private-pairing.mjs",
+    "./private-record": "./private-record.mjs",
+    "./private-http": "./private-http.mjs",
+    "./private-fetch": "./private-fetch.mjs",
+    "./private-socket": "./private-socket.mjs",
+    "./private-join": "./private-join.mjs"
+  },
+  "dependencies": {
+    "@noble/ciphers": "2.4.0",
+    "@noble/hashes": "2.2.0",
+    "@serenity-kit/opaque": "1.1.0",
+    "hash-wasm": "^4.12.0"
+  }
+}

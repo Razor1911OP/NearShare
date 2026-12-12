@@ -71,3 +71,10 @@ Thumbs.db
 *.temp
 .cache/
 .eslintcache
+# Static UI and platform build outputs
+.next/
+out/
+*.tsbuildinfo
+packages/mobile/www/
+.gradle/
+local.properties

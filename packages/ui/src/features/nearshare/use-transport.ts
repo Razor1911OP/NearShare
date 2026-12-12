@@ -1,0 +1,452 @@
+import { authorizedFetch, clientSession, openClientSocket, restoreClientSession, saveClientSession, type ClientSession } from "./client-session";
+import type { PairResult } from "@nearshare/shared/private-join";
+import { Capacitor } from "@capacitor/core";
+import { newId } from './identity';
+import { nativeTransfer, prepareNativeConnection } from "./native-network";
+import { useCallback, useEffect, useRef } from "react";
+import { toast } from "sonner";
+import { useNearShare } from "./store";
+import { apiUrl, getServerBase, normalizeBase, serverLabel, setServerBase, wsUrl } from "./server-url";
+import {
+  makeDeviceIdentity,
+  persistDeviceName,
+  type HostMessage,
+  type HostUpload,
+} from "./protocol";
+import { uploadFiles, type StagedFile } from "@nearshare/shared/upload";
+import type { Note } from "./types";
+
+/**
+ * Live connection to a NearShare host: pairing, signalling socket,
+ * clipboard sync and resumable uploads.
+ */
+export type HostIdentity = { token: string; id: string };
+
+export function hostFetch(token: string, path: string, init: RequestInit = {}) {
+  const url = new URL(path, window.location.origin);
+  if (url.origin !== window.location.origin) throw new Error("The host identity can only be used locally.");
+  const headers = new Headers(init.headers);
+  headers.set("Authorization", `Bearer ${token}`);
+  return fetch(url, { ...init, headers, redirect: "error", cache: "no-store" });
+}
+
+export function useTransport(host?: HostIdentity) {
+  const hostToken = host?.token;
+  const hostId = host?.id;
+  const socketRef = useRef<WebSocket | null>(null);
+  const socketCodec = useRef<ReturnType<typeof openClientSocket>["codec"]>(null);
+  const retryRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pingRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const manualClose = useRef(false);
+  const connectionBase = useCallback(() => hostToken ? "" : getServerBase(), [hostToken]);
+  const request = useCallback((path: string, init?: RequestInit) => {
+    return hostToken ? hostFetch(hostToken, path, init) : authorizedFetch(getServerBase(), path, init);
+  }, [hostToken]);
+
+  const send = useCallback((msg: Record<string, unknown>) => {
+    const s = socketRef.current;
+    if (!s || s.readyState !== WebSocket.OPEN) return false;
+    s.send(socketCodec.current ? socketCodec.current.encode(msg) : JSON.stringify(msg));
+    return true;
+  }, []);
+
+  const hydrate = useCallback(async () => {
+    const store = useNearShare.getState();
+    try {
+      const [history, clip] = await Promise.all([
+        request(apiUrl("/api/history", connectionBase())).then((r) => r.json()),
+        request(apiUrl("/api/clipboard/latest", connectionBase())).then((r) => r.json()),
+      ]);
+      const uploads = (history?.uploads ?? []) as HostUpload[];
+      uploads
+        .slice(0, 25)
+        .reverse()
+        .forEach((u) => store.applyUpload(u));
+      if (clip?.item) store.applyClip(clip.item);
+    } catch {
+      /* host may not expose history */
+    }
+  }, [connectionBase, request]);
+
+  const openSocket = useCallback((session: ClientSession) => {
+    manualClose.current = false;
+    if (retryRef.current) clearTimeout(retryRef.current);
+    const previous = socketRef.current;
+    socketRef.current = null;
+    previous?.close();
+    const url = wsUrl("/events", session.base);
+    useNearShare.getState().setStatus("connecting");
+    const { socket, codec } = hostToken
+      ? { socket: new WebSocket(url, ["nearshare.host.v1", hostToken]), codec: null }
+      : openClientSocket(url, session);
+    socketRef.current = socket;
+    socketCodec.current = codec;
+    socket.onmessage = (event) => {
+      if (socketRef.current !== socket) return;
+      try {
+        const message = codec ? codec.decode(new Uint8Array(event.data)) : JSON.parse(String(event.data));
+        handleMessage(message as HostMessage);
+      } catch {
+        if (codec) socket.close(1008, "Invalid Private message");
+      }
+    };
+
+    socket.onclose = (event) => {
+      if (socketRef.current !== socket) return;
+      socketRef.current = null;
+      const s = useNearShare.getState();
+      if (manualClose.current) return;
+      if (event.code === 1008 && !hostToken) {
+        s.goOffline();
+        s.setStatus("denied", "This client session expired or was revoked.");
+        void saveClientSession(null);
+        return;
+      }
+      s.setStatus("connecting", "Reconnecting…");
+      retryRef.current = setTimeout(async () => {
+        try {
+          if (hostToken) { if (!manualClose.current) openSocket(session); return; }
+          const status = await authorizedFetch(session.base, apiUrl("/api/client/session", session.base));
+          if (status.status === 401 || status.status === 403) {
+            void saveClientSession(null);
+            s.goOffline();
+            s.setStatus("denied", "This client session expired or was revoked.");
+            return;
+          }
+        } catch {}
+        if (!manualClose.current) openSocket(session);
+      }, 1800);
+    };
+
+    socket.onerror = () => {
+      if (socketRef.current !== socket) return;
+      useNearShare.getState().setStatus("connecting", "Link unstable…");
+    };
+  }, [hostToken]);
+
+  const handleMessage = useCallback(
+    (msg: HostMessage) => {
+      const store = useNearShare.getState();
+      switch (msg.type) {
+        case "hello": {
+          const self = msg.sender ?? undefined;
+          store.setIdentity({
+            selfId:
+              (msg as unknown as { self?: { id: string; name: string } }).self?.id ?? store.selfId,
+            selfName:
+              (msg as unknown as { self?: { id: string; name: string } }).self?.name ??
+              store.selfName,
+            hostName:
+              (msg as unknown as { host?: { name: string } }).host?.name ?? "NearShare host",
+            serverLabel: serverLabel(connectionBase()),
+          });
+          void self;
+          store.setStatus("connected");
+          if (msg.devices) useNearShare.getState().applyDevices(msg.devices);
+          void hydrate();
+          break;
+        }
+        case "devices":
+        case "device-paired":
+        case "device-online":
+        case "device-offline":
+          if (msg.devices) store.applyDevices(msg.devices);
+          if (msg.type === "device-online" && msg.device) toast(`${msg.device.name} is online`);
+          break;
+        case "cross-drag-start": {
+          if (msg.sessionId && msg.sender) {
+            const id = msg.sessionId;
+            useNearShare.setState({ remoteDrag: { id, name: msg.sender.name, x: 0.5, y: 0.5 } });
+            setTimeout(() => {
+              if (useNearShare.getState().remoteDrag?.id === id) useNearShare.setState({ remoteDrag: null });
+            }, 15000);
+          }
+          break;
+        }
+        case "cross-drag-move": {
+          const current = store.remoteDrag;
+          if (current && current.id === msg.sessionId) {
+            useNearShare.setState({ remoteDrag: { ...current, x: msg.x ?? current.x, y: msg.y ?? current.y } });
+          }
+          break;
+        }
+        case "cross-drag-drop":
+        case "cross-drag-cancel":
+          if (store.remoteDrag?.id === msg.sessionId) useNearShare.setState({ remoteDrag: null });
+          break;
+        case "files-received":
+          if (msg.upload) {
+            store.applyUpload(msg.upload);
+            if (msg.upload.senderId !== store.selfId) {
+              toast.success(`${msg.upload.senderName} sent ${msg.upload.fileCount} file(s)`);
+            }
+          }
+          break;
+        case "clipboard-update":
+          if (msg.item) {
+            store.applyClip(msg.item);
+            toast(`Clipboard from ${msg.item.senderName ?? "a device"}`);
+          }
+          break;
+        case "new-note": {
+          if (!msg.sender) break;
+          const note: Note = {
+            id: msg.noteId ?? newId(),
+            deviceId: msg.targetId === "" ? "host" : msg.sender.id,
+            author: msg.sender.name,
+            body: msg.text ?? "",
+            at: new Date(msg.at ?? Date.now()).toLocaleTimeString([], {
+              hour: "2-digit",
+              minute: "2-digit",
+            }),
+            mine: false,
+          };
+          store.addNote(note);
+          if (msg.noteId) send({ type: "note-read", noteId: msg.noteId, senderId: msg.sender.id });
+          break;
+        }
+        case "note-status":
+          if (msg.noteId && (msg.status === "delivered" || msg.status === "read")) {
+            store.setNoteStatus(msg.noteId, msg.status);
+          }
+          break;
+        case "transfer-offer":
+          if (msg.sender) toast(msg.fileCount === 0 ? `${msg.sender.name} pinged you` : `${msg.sender.name} wants to send ${msg.fileCount ?? 0} file(s)`);
+          break;
+        case "pairing-denied":
+          store.setStatus("denied", msg.error ?? "Pairing denied.");
+          break;
+        case "error":
+          if (msg.error) toast.error(msg.error);
+          break;
+        default:
+          break;
+      }
+    },
+    [connectionBase, hydrate, send],
+  );
+
+  const upload = useCallback(
+    async (staged: StagedFile[], targetId?: string, recoveryId?: string) => {
+      const store = useNearShare.getState();
+      const localId = newId();
+      const base = connectionBase();
+      const totalBytes = staged.reduce((s, e) => s + e.file.size, 0);
+      const label = staged.length === 1 ? staged[0]!.file.name : `${staged.length} files`;
+
+      store.upsertTransfer({
+        id: localId,
+        fileName: label,
+        bytes: totalBytes,
+        progress: 0,
+        speedMbps: 0,
+        deviceId: targetId ?? "host",
+        direction: "out",
+        state: "active",
+        encryption: !hostToken && clientSession(base)?.sessionKey ? "Private" :
+          window.location.protocol === "https:" && !base.startsWith("http:") ? "TLS" : "LAN",
+        verified: false,
+      });
+
+      let finishNativeTransfer = () => {};
+      let lastProgress: number | undefined;
+      try {
+        if (totalBytes >= 16 * 1024 * 1024) finishNativeTransfer = await nativeTransfer();
+        const result = await uploadFiles({
+          apiUrl: (route) => apiUrl(route, base),
+          fetcher: (url, init) => hostToken ? hostFetch(hostToken, String(url), init) : authorizedFetch(base, String(url), init),
+          staged,
+          senderId: store.selfId,
+          senderName: store.selfName,
+          ...(targetId ? { targetId } : {}),
+          ...(recoveryId ? { recovery: { uploadId: recoveryId } } : {}),
+          onProgress: ({ progress, bps }) => {
+            const now = performance.now();
+            if (lastProgress !== undefined && now - lastProgress < 100 && progress < 1) return;
+            lastProgress = now;
+            useNearShare.getState().patchTransfer(localId, {
+              progress,
+              speedMbps: Math.round(((bps * 8) / 1_000_000) * 10) / 10,
+            });
+          },
+        });
+        useNearShare.setState((state) => ({
+          transfers: state.transfers.filter((transfer) => transfer.id !== localId),
+        }));
+        useNearShare.getState().applyUpload(result);
+        if (targetId) {
+          send({
+            type: "super-drag-drop",
+            targetId,
+            uploadHint: { uploadId: result.uploadId, fileCount: result.fileCount },
+          });
+        }
+        toast.success(`Sent ${label}`);
+        return true;
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "Transfer failed";
+        useNearShare
+          .getState()
+          .patchTransfer(localId, { state: "failed", error: message, speedMbps: 0 });
+        toast.error(message);
+        return false;
+      } finally {
+        finishNativeTransfer();
+      }
+    },
+    [connectionBase, hostToken, send],
+  );
+
+  const syncClipboard = useCallback(async (value: string) => {
+    const store = useNearShare.getState();
+    const res = await request(apiUrl("/api/clipboard", connectionBase()), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        type: "text",
+        content: value,
+        senderId: store.selfId,
+        senderName: store.selfName,
+      }),
+    });
+    if (!res.ok) throw new Error("Clipboard sync failed");
+  }, [connectionBase, request]);
+
+  const activate = useCallback((session: ClientSession, hostName?: string) => {
+    const store = useNearShare.getState();
+    store.goLive();
+    store.setIdentity({
+      selfId: session.id,
+      selfName: session.name,
+      hostName: hostName ?? "NearShare host",
+      serverLabel: serverLabel(),
+    });
+    store.setBridge({ send, upload, syncClipboard });
+    openSocket(session);
+  }, [openSocket, send, upload, syncClipboard]);
+
+  const connect = useCallback(async ({ code, server, name, privateMode }: {
+    code: string; server: string; name: string; privateMode: boolean;
+  }) => {
+    const store = useNearShare.getState();
+    if ((server.trim() || (Capacitor.isNativePlatform() && !getServerBase())) && !normalizeBase(server)) {
+      store.setStatus("denied", "Enter the full LAN address and port shown by the host.");
+      return false;
+    }
+    const base = normalizeBase(server) || getServerBase();
+    if (privateMode && !window.isSecureContext && !Capacitor.isNativePlatform()) {
+      store.setStatus("denied", "Use the installed NearShare client or an HTTPS-served Join page for Private pairing.");
+      return false;
+    }
+    const identity = makeDeviceIdentity();
+    const deviceName = name.trim() || identity.name;
+    store.setStatus("connecting");
+    try {
+      await prepareNativeConnection(base);
+      const post = async (path: string, data: object) => {
+        const response = await fetch(apiUrl(path, base), {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(data), redirect: "error", signal: AbortSignal.timeout(8000),
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || `Host returned HTTP ${response.status}`);
+        return result as PairResult;
+      };
+      const device = { deviceId: identity.id, name: deviceName };
+      if (!privateMode) {
+        const response = await fetch(apiUrl("/api/info", base), {
+          cache: "no-store", redirect: "error", signal: AbortSignal.timeout(8000),
+        });
+        if (!response.ok) throw new Error(`Host returned HTTP ${response.status}`);
+        const info = await response.json();
+        if (info.privatePairing) throw new Error("This host requires Private pairing. Enable Use Private pairing or scan the host QR.");
+      }
+      const exchange = privateMode
+        ? await (await import("@nearshare/shared/private-join")).startPrivateJoin(post, code, device)
+        : null;
+      let result = exchange?.result ?? await post("/api/pair", { code, ...device });
+      if (result.pending) toast("Waiting for the host to approve your request.");
+      while (result.pending && result.expiresAt > Date.now()) {
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        result = exchange ? await exchange.claim(result.pending) : await post("/api/pair/claim", { pending: result.pending });
+      }
+      if (!result.token) throw new Error("The approval request expired.");
+      const session = { base, token: result.token, name: deviceName, id: identity.id, expiresAt: result.expiresAt, sessionKey: exchange?.sessionKey };
+      setServerBase(base);
+      persistDeviceName(deviceName);
+      await saveClientSession(session);
+      activate(session, result.host?.deviceName);
+      return true;
+    } catch (error) {
+      store.setStatus("denied", error instanceof Error ? error.message : "Cannot reach host.");
+      return false;
+    }
+  }, [activate]);
+
+  const disconnect = useCallback(() => {
+    const base = getServerBase();
+    void authorizedFetch(base, apiUrl("/api/client/forget", base), { method: "POST" }).catch(() => {});
+    manualClose.current = true;
+    if (retryRef.current) clearTimeout(retryRef.current);
+    socketRef.current?.close();
+    socketRef.current = null;
+    void saveClientSession(null);
+    setServerBase("");
+    useNearShare.getState().goOffline();
+  }, []);
+
+  // Restore only the token obtained from an explicit join.
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      if (hostToken && hostId) {
+        activate({ base: "", token: hostToken, id: hostId, name: "This PC (Host)", expiresAt: Number.MAX_SAFE_INTEGER });
+        return;
+      }
+      const session = await restoreClientSession();
+      if (!active || !session) return;
+      try {
+        await prepareNativeConnection(session.base);
+        if (!active) return;
+        setServerBase(session.base);
+        await saveClientSession(session);
+        const response = await authorizedFetch(session.base, apiUrl("/api/client/session", session.base), {
+          signal: AbortSignal.timeout(6000),
+        });
+        if (!active) return;
+        if (!response.ok) {
+          if (response.status === 401 || response.status === 403) await saveClientSession(null);
+          return;
+        }
+        const result = await response.json();
+        if (active) activate(session, result.host?.deviceName);
+      } catch { /* open the Join screen after a network failure */ }
+    })();
+    return () => {
+      active = false;
+      manualClose.current = true;
+      if (retryRef.current) clearTimeout(retryRef.current);
+      socketRef.current?.close();
+    };
+  }, [activate, hostId, hostToken]);
+
+  // Latency probe while live.
+  useEffect(() => {
+    pingRef.current = setInterval(async () => {
+      if (!useNearShare.getState().live) return;
+      const t0 = performance.now();
+      try {
+        await fetch(apiUrl("/api/ping", connectionBase()), { cache: "no-store" });
+        useNearShare.getState().setLatency(Math.round(performance.now() - t0));
+      } catch {
+        /* ignore */
+      }
+    }, 5000);
+    return () => {
+      if (pingRef.current) clearInterval(pingRef.current);
+    };
+  }, [connectionBase]);
+
+  return { connect, disconnect };
+}
+
