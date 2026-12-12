@@ -3,7 +3,7 @@ name: Build Windows release asset
 on:
   push:
     branches: ['codex/nearshare-*']
-    paths: ['.github/workflows/windows-release.yml']
+    paths: ['.github/workflows/windows-release.yml', 'pnpm-workspace.yaml']
   workflow_dispatch:
 
 permissions:
