@@ -1,8 +1,10 @@
 "use client";
 
-import { Radio } from "lucide-react";
+import { Radio, LogIn, MonitorUp } from "lucide-react";
+import { useEffect, useState } from "react";
+import { toast } from "sonner";
+import "@/features/shell/platform";
 import { Toaster } from "@/components/ui/sonner";
-import { Action } from "@/components/ns/action";
 import { ConnectSheet } from "@/features/pairing/connect-sheet";
 import { AppearanceButton } from "@/features/shell/appearance";
 import { Workspace } from "@/features/shell/workspace";
@@ -21,14 +23,41 @@ export default function Page() {
 function JoinLanding() {
   const { openConnect } = useTransportContext();
   const error = useNearShare((state) => state.status === "denied" ? state.error : undefined);
+  const [desktop, setDesktop] = useState(false);
+  const [lastRole, setLastRole] = useState<"host" | "join">();
+  const [starting, setStarting] = useState(false);
+  useEffect(() => {
+    const controller = window.nearShareDesktop;
+    if (!controller) return;
+    void controller.info().then(({ hosting, lastRole }) => {
+      setDesktop(!hosting);
+      setLastRole(lastRole);
+    }).catch(() => {});
+  }, []);
   return <main className="ambient-field grid min-h-dvh place-items-center p-4">
     <div className="fixed right-4 top-4"><AppearanceButton /></div>
-    <section className="surface-panel w-full max-w-sm rounded-3xl p-6 text-center sm:p-8">
-      <Radio aria-hidden className="mx-auto mb-4 size-10 text-primary" />
-      <h1 className="text-2xl font-semibold">Join NearShare</h1>
-      <p className="mt-2 text-sm text-muted-foreground">Enter the code displayed on the host.</p>
+    <section className="surface-panel w-full max-w-lg rounded-3xl p-6 sm:p-8">
+      <Radio aria-hidden className="mb-4 size-10 text-primary" />
+      <h1 className="text-2xl font-semibold">NearShare</h1>
+      <p className="mt-2 text-sm text-muted-foreground">Share files with devices on your local network.</p>
       {error && <p role="alert" className="mt-3 text-sm text-destructive">{error}</p>}
-      <Action variant="primary" className="mt-5 min-h-12 w-full" onClick={openConnect}>Join a session</Action>
+      <div className="mt-6 grid gap-3">
+        <button type="button" className="role-choice role-join" disabled={starting} onClick={() => {
+          openConnect();
+          void window.nearShareDesktop?.rememberJoin().catch(() => {});
+        }}>
+          <LogIn aria-hidden />
+          <span><strong>Join a session</strong><small>Enter a code or scan a host QR.{lastRole === "join" && " Last used"}</small></span>
+        </button>
+        {desktop && <button type="button" className="role-choice" disabled={starting} onClick={async () => {
+          setStarting(true);
+          try { await window.nearShareDesktop?.startHost(); }
+          catch { toast.error("Could not start hosting."); setStarting(false); }
+        }}>
+          <MonitorUp aria-hidden />
+          <span><strong>{starting ? "Starting…" : "Host a session"}</strong><small>Show a pairing code for other devices.{lastRole === "host" && " Last used"}</small></span>
+        </button>}
+      </div>
     </section>
   </main>;
 }

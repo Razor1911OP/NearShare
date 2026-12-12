@@ -187,8 +187,13 @@ export default function HostPage() {
           </li>)}</ul>}
       </Panel>
     </div>;
+  const stop = <Action className="min-h-12" onClick={async () => {
+    if ((connected || host.transfers.length > 0) && !window.confirm("Stop hosting and disconnect all devices?")) return;
+    try { await window.nearShareDesktop?.stopHost(); }
+    catch { setError("Could not stop hosting."); }
+  }}>Stop hosting</Action>;
   return <TransportProvider host={{ token, id: host.instance }}>
-    {connected ? <Workspace hostHub={hub} inbox={inbox} /> : <main className="ambient-field min-h-dvh p-4 sm:p-6">
+    {connected ? <Workspace hostHub={<>{hub}{typeof window !== "undefined" && window.nearShareDesktop && stop}</>} inbox={inbox} /> : <main className="ambient-field min-h-dvh p-4 sm:p-6">
       <div className="mx-auto max-w-[1100px] space-y-4">
         <header className="flex items-center justify-between gap-4">
           <div>
@@ -198,6 +203,7 @@ export default function HostPage() {
           <AppearanceButton />
         </header>
         {hub}
+        {typeof window !== "undefined" && window.nearShareDesktop && stop}
         <details className="surface-panel rounded-2xl p-4">
           <summary className="flex min-h-12 cursor-pointer items-center font-semibold">Inbox and transfers</summary>
           {inbox}

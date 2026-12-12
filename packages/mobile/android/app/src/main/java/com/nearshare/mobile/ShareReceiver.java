@@ -24,9 +24,11 @@ import java.io.RandomAccessFile;
 import java.security.MessageDigest;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
+import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import org.json.JSONObject;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
@@ -69,28 +71,39 @@ public class ShareReceiver extends Plugin {
     public void discover(PluginCall call) {
         io.execute(() -> {
             try (DatagramSocket socket = new DatagramSocket(8788)) {
-                socket.setSoTimeout(7500);
+                JSArray hosts = new JSArray();
+                HashSet<String> addresses = new HashSet<>();
                 byte[] buffer = new byte[4096];
                 DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
-                long deadline = System.currentTimeMillis() + 7500;
-                while (System.currentTimeMillis() < deadline) {
-                    socket.setSoTimeout((int) Math.max(1, deadline - System.currentTimeMillis()));
-                    socket.receive(packet);
+                long deadline = android.os.SystemClock.elapsedRealtime() + 5500;
+                while (android.os.SystemClock.elapsedRealtime() < deadline && addresses.size() < 32) {
+                    socket.setSoTimeout((int) Math.max(1, deadline - android.os.SystemClock.elapsedRealtime()));
+                    try {
+                        socket.receive(packet);
+                    } catch (SocketTimeoutException ignored) {
+                        break;
+                    }
                     try {
                         JSONObject message = new JSONObject(new String(buffer, 0, packet.getLength(), StandardCharsets.UTF_8));
                         int port = message.optInt("port");
                         if (!"nearshare-discover".equals(message.optString("type")) || port < 1 || port > 65535) continue;
-                        JSObject result = new JSObject();
-                        result.put("url", "http://" + packet.getAddress().getHostAddress() + ":" + port);
-                        call.resolve(result);
-                        return;
+                        if (packet.getAddress().isLoopbackAddress() || packet.getAddress().getAddress().length != 4) continue;
+                        String url = "http://" + packet.getAddress().getHostAddress() + ":" + port;
+                        if (!addresses.add(url)) continue;
+                        String name = message.optString("name", "").trim();
+                        JSObject host = new JSObject();
+                        host.put("url", url);
+                        host.put("name", name.isEmpty() ? "NearShare host" : name.substring(0, Math.min(80, name.length())));
+                        hosts.put(host);
                     } catch (org.json.JSONException ignored) {
                         // Other LAN broadcasts may share this port.
                     } finally {
                         packet.setLength(buffer.length);
                     }
                 }
-                call.reject("No host announcement received");
+                JSObject result = new JSObject();
+                result.put("hosts", hosts);
+                call.resolve(result);
             } catch (Exception error) {
                 call.reject("No host announcement received", error);
             }

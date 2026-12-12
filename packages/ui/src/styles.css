@@ -471,3 +471,22 @@ gpt-eng-badge,
   pointer-events: none !important;
 }
 
+.role-choice {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 1rem;
+  min-height: 6rem;
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  padding: 1rem;
+  background: var(--surface-sunken);
+  text-align: start;
+}
+.role-choice strong, .role-choice small { display: block; }
+.role-choice small { margin-top: .25rem; font-size: .875rem; }
+.role-choice:hover { border-color: var(--primary); }
+.role-choice:focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; }
+.role-choice:active { transform: translateY(1px); }
+.role-choice:disabled { opacity: .65; }
+.role-join { background: var(--primary); color: var(--primary-foreground); }

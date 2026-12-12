@@ -329,7 +329,7 @@ export function useTransport(host?: HostIdentity) {
     code: string; server: string; name: string; privateMode: boolean;
   }) => {
     const store = useNearShare.getState();
-    if ((server.trim() || (Capacitor.isNativePlatform() && !getServerBase())) && !normalizeBase(server)) {
+    if ((server.trim() || ((Capacitor.isNativePlatform() || window.nearShareDesktop) && !getServerBase())) && !normalizeBase(server)) {
       store.setStatus("denied", "Enter the full LAN address and port shown by the host.");
       return false;
     }
@@ -384,6 +384,8 @@ export function useTransport(host?: HostIdentity) {
   }, [activate]);
 
   const disconnect = useCallback(() => {
+    if (useNearShare.getState().transfers.some((transfer) => transfer.state === "active") &&
+        !window.confirm("Leave this session during an active transfer?")) return;
     const base = getServerBase();
     void authorizedFetch(base, apiUrl("/api/client/forget", base), { method: "POST" }).catch(() => {});
     manualClose.current = true;

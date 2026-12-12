@@ -15,9 +15,17 @@ const TransportContext = createContext<TransportContextValue | null>(null);
 
 export function TransportProvider({ children, host }: { children: ReactNode; host?: HostIdentity }) {
   const { connect, disconnect } = useTransport(host);
-  const [connectOpen, setConnectOpen] = useState(!host);
+  const [connectOpen, setConnectOpen] = useState(false);
   const live = useNearShare((state) => state.live);
-  useEffect(() => { setConnectOpen(!host && !live); }, [host, live]);
+  useEffect(() => {
+    if (host || live) { setConnectOpen(false); return; }
+    const openInvitation = () => {
+      if (/^\d{6}$/.test(new URLSearchParams(location.hash.slice(1)).get("code") ?? "")) setConnectOpen(true);
+    };
+    openInvitation();
+    window.addEventListener("hashchange", openInvitation);
+    return () => window.removeEventListener("hashchange", openInvitation);
+  }, [host, live]);
 
   const value = useMemo<TransportContextValue>(
     () => ({

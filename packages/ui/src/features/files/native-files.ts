@@ -1,4 +1,5 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from "@capacitor/core";
+import type { DiscoveredHost } from "../shell/platform";
 import type { StagedFile } from "@nearshare/shared/upload";
 
 type Shared = { id: string; name: string; size: number; type?: string; relativePath?: string };
@@ -6,7 +7,7 @@ const bridge = registerPlugin<{
   addListener(event: "sharedFiles", listener: (data: { files: Shared[] }) => void): Promise<PluginListenerHandle>;
   addListener(event: "shareError", listener: (data: { message: string }) => void): Promise<PluginListenerHandle>;
   chooseFolder(): Promise<void>;
-  discover(): Promise<{ url: string }>;
+  discover(): Promise<{ hosts: DiscoveredHost[] }>;
   download(options: { url: string; name: string }): Promise<void>;
   beginPrivateDownload(options: { name: string }): Promise<{ id?: string }>;
   writePrivateDownload(options: { id: string; base64: string }): Promise<void>;
@@ -16,8 +17,8 @@ const bridge = registerPlugin<{
   digest(options: { id: string }): Promise<{ sha256: string }>;
 }>("NearShareFiles");
 
-export const hasNativeDiscovery = () => Capacitor.isPluginAvailable("NearShareFiles");
-export const discoverHost = () => bridge.discover();
+export const hasNativeDiscovery = () => (typeof window !== "undefined" && Boolean(window.nearShareDesktop)) || Capacitor.isPluginAvailable("NearShareFiles");
+export const discoverHosts = async () => window.nearShareDesktop?.discover() ?? (await bridge.discover()).hosts;
 export const hasNativePrivateDownload = () => Capacitor.isPluginAvailable("NearShareFiles");
 
 export async function nativePrivateDownload(name: string): Promise<WritableStream<Uint8Array> | null> {

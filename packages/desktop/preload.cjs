@@ -1,5 +1,13 @@
 const { contextBridge, ipcRenderer } = require("electron");
 
+contextBridge.exposeInMainWorld("nearShareDesktop", {
+  info: () => ipcRenderer.invoke("nearshare:role-info"),
+  startHost: () => ipcRenderer.invoke("nearshare:start-host"),
+  stopHost: () => ipcRenderer.invoke("nearshare:stop-host"),
+  rememberJoin: () => ipcRenderer.invoke("nearshare:remember-join"),
+  discover: () => ipcRenderer.invoke("nearshare:discover"),
+});
+
 contextBridge.exposeInMainWorld("nearShareVault", {
   read: () => ipcRenderer.invoke("nearshare:vault-read"),
   write: (value) => ipcRenderer.invoke("nearshare:vault-write", value),

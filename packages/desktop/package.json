@@ -23,7 +23,8 @@
     "appId": "com.nearshare.desktop",
     "files": [
       "main.mjs",
-      "preload.cjs"
+      "preload.cjs",
+      "discovery.mjs"
     ],
     "extraResources": [
       {

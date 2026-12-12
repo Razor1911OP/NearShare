@@ -1,4 +1,5 @@
-import { discoverHost, hasNativeDiscovery } from "../files/native-files";
+import { discoverHosts, hasNativeDiscovery } from "../files/native-files";
+import type { DiscoveredHost } from "../shell/platform";
 import { toast } from "sonner";
 import { useEffect, useRef, useState } from "react";
 import { Link2, Loader2, X, Server, Radar } from "lucide-react";
@@ -23,6 +24,7 @@ export function ConnectSheet() {
   const [privateMode, setPrivateMode] = useState(false);
   const [privateInvitation, setPrivateInvitation] = useState(false);
   const [discovering, setDiscovering] = useState(false);
+  const [nearby, setNearby] = useState<DiscoveredHost[] | null>(null);
   const [busy, setBusy] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const qrInput = useRef<HTMLInputElement>(null);
@@ -65,6 +67,18 @@ export function ConnectSheet() {
     applyInvitation(true);
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
+  }, [connectOpen]);
+
+  useEffect(() => {
+    if (!connectOpen || !hasNativeDiscovery()) return;
+    let active = true;
+    setDiscovering(true);
+    setNearby(null);
+    void discoverHosts().then(
+      (hosts) => { if (active) setNearby(hosts); },
+      () => { if (active) setNearby([]); },
+    ).finally(() => { if (active) setDiscovering(false); });
+    return () => { active = false; };
   }, [connectOpen]);
 
   const code = digits.join("");
@@ -151,25 +165,6 @@ export function ConnectSheet() {
               ))}
             </div>
 
-            <div className="mt-3 grid gap-2">
-              <Field label="Host address" icon={Server}>
-                <input
-                  value={server}
-                  onChange={(e) => setServer(e.target.value)}
-                  placeholder={serverLabel()}
-                  aria-label="Host address"
-                  className="min-w-0 bg-transparent text-base outline-none placeholder:text-muted-foreground"
-                />
-              </Field>
-              <Field label="This device is called" icon={Link2}>
-                <input
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  aria-label="Device name"
-                  className="min-w-0 bg-transparent text-base outline-none"
-                />
-              </Field>
-            </div>
             <label className="mt-2 flex min-h-12 items-center gap-2 text-sm">
               <input type="checkbox" checked={privateMode} disabled={privateInvitation}
                 onChange={(event) => setPrivateMode(event.target.checked)} />
@@ -194,14 +189,30 @@ export function ConnectSheet() {
                 if (file) void scanQr(file);
                 event.target.value = "";
               }} />
-            {hasNativeDiscovery() && <Action size="sm" className="min-h-12" disabled={discovering} onClick={async () => {
-              setDiscovering(true);
-              try { setServer((await discoverHost()).url); }
-              catch { toast.error("No NearShare host found. Enter its LAN address."); }
-              finally { setDiscovering(false); }
-            }}>{discovering ? "Listening…" : "Find LAN host"}</Action>}
             </div>
-            <div className="mt-2"><ConnectionDiagnostics server={server} /></div>
+            {(discovering || nearby) && <section className="mt-4" aria-label="Nearby hosts">
+              <h4 className="text-sm font-semibold">Nearby hosts</h4>
+              {discovering && <p role="status" className="mt-1 text-sm text-muted-foreground">Looking for hosts on this network…</p>}
+              {nearby?.length === 0 && <p className="mt-1 text-sm text-muted-foreground">No hosts found. Try a QR or enter the address under Advanced.</p>}
+              {!!nearby?.length && <ul className="mt-2 grid gap-2">{nearby.map((host) => <li key={host.url}>
+                <Action className="min-h-12 w-full justify-start wrap-anywhere" aria-pressed={server === host.url}
+                  variant={server === host.url ? "primary" : "quiet"} onClick={() => setServer(host.url)}>{host.name}</Action>
+              </li>)}</ul>}
+            </section>}
+            <details className="mt-2">
+              <summary className="flex min-h-12 cursor-pointer items-center text-sm font-semibold">Advanced connection settings</summary>
+              <div className="grid gap-2">
+                <Field label="Host address" icon={Server}>
+                  <input value={server} onChange={(event) => setServer(event.target.value)} placeholder={serverLabel()}
+                    aria-label="Host address" className="min-w-0 bg-transparent text-base outline-none" />
+                </Field>
+                <Field label="This device is called" icon={Link2}>
+                  <input value={name} onChange={(event) => setName(event.target.value)} aria-label="Device name"
+                    className="min-w-0 bg-transparent text-base outline-none" />
+                </Field>
+                <ConnectionDiagnostics server={server} />
+              </div>
+            </details>
     </dialog>
   );
 }

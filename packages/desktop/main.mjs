@@ -9,6 +9,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { createReadStream } from "node:fs";
 import { once } from "node:events";
+import { discoverHosts } from "./discovery.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const bundle = app.isPackaged ? join(process.resourcesPath, "ui") : join(root, "packages/ui/out");
@@ -28,18 +29,7 @@ async function start() {
   } catch (error) {
     if (error.code !== "ENOENT") throw error;
   }
-  if (process.argv.includes("--host")) config.mode = "host";
-  if (process.argv.includes("--join")) config.mode = "join";
-  if (!["host", "join"].includes(config.mode)) {
-    const { response } = await dialog.showMessageBox({
-      type: "question", buttons: ["Host a session", "Join a session", "Quit"],
-      defaultId: 0, cancelId: 2, message: "How will you use NearShare?",
-    });
-    if (response === 2) return app.quit();
-    config.mode = response === 0 ? "host" : "join";
-    await writeFile(settings, JSON.stringify(config));
-  }
-  if (config.mode === "join") {
+  if (!process.argv.includes("--host")) {
     await startClient(config);
     return;
   }
@@ -67,9 +57,18 @@ async function start() {
     });
   });
   const origin = new URL(`http://127.0.0.1:${port}`).origin;
+  ipcMain.handle("nearshare:role-info", (event) => {
+    requireLocalWindow(event, origin);
+    return { hosting: true, lastRole: "host" };
+  });
+  ipcMain.handle("nearshare:stop-host", (event) => {
+    requireLocalWindow(event, origin);
+    return switchRole(config, "choose");
+  });
 
   window = new BrowserWindow({ width: 1280, height: 820, icon, show: false,
-    webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, backgroundThrottling: false },
+    webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, backgroundThrottling: false,
+      preload: fileURLToPath(new URL("./preload.cjs", import.meta.url)) },
   });
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   window.webContents.on("will-navigate", (event, url) => {
@@ -93,7 +92,11 @@ async function start() {
   const login = () => linux ? Boolean(config.login) : app.getLoginItemSettings().openAtLogin;
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: "Open NearShare", click: show },
-    { label: "Settings · Switch to Join", click: () => void switchRole(config, "join") },
+    { label: "Stop hosting…", click: async () => {
+      const { response } = await dialog.showMessageBox(window, { type: "question",
+        message: "Stop hosting and disconnect all devices?", buttons: ["Keep hosting", "Stop hosting"], cancelId: 0 });
+      if (response === 1) await switchRole(config, "choose");
+    } },
     { label: "Allow LAN access through Windows Firewall…", visible: process.platform === "win32", click: async () => {
       let publicNetwork = false;
       try {
@@ -127,14 +130,14 @@ async function start() {
     }},
     { label: "Start on login", type: "checkbox", visible: app.isPackaged, checked: login(), click: async (item) => {
       if (!linux) {
-        app.setLoginItemSettings({ openAtLogin: item.checked, args: ["--hidden"] });
+        app.setLoginItemSettings({ openAtLogin: item.checked, args: ["--host", "--hidden"] });
         return;
       }
       if (item.checked) {
         await mkdir(dirname(autostart), { recursive: true });
         const executable = process.env.APPIMAGE || process.execPath;
         const quoted = executable.replace(/[\\`"$]/g, "\\$&").replaceAll("%", "%%");
-        await writeFile(autostart, `[Desktop Entry]\nType=Application\nName=NearShare\nExec="${quoted}" --hidden\n`);
+        await writeFile(autostart, `[Desktop Entry]\nType=Application\nName=NearShare\nExec="${quoted}" --host --hidden\n`);
       } else {
         await rm(autostart, { force: true });
       }
@@ -153,9 +156,17 @@ async function start() {
 }
 
 async function switchRole(config, mode) {
-  await writeFile(settings, JSON.stringify({ ...config, mode }));
-  app.relaunch({ args: process.argv.slice(app.isPackaged ? 1 : 2).filter((arg) => !["--host", "--join", "--hidden"].includes(arg)) });
+  await writeFile(settings, JSON.stringify({ ...config, mode: mode === "choose" ? "host" : mode }));
+  const args = process.argv.slice(app.isPackaged ? 1 : 2).filter((arg) => !["--host", "--join", "--hidden"].includes(arg));
+  if (mode === "host") args.push("--host");
+  app.relaunch({ args });
   app.quit();
+}
+
+function requireLocalWindow(event, origin) {
+  if (!event.senderFrame || event.sender !== window?.webContents || new URL(event.senderFrame.url).origin !== origin) {
+    throw new Error("NearShare can change roles only from its own window.");
+  }
 }
 
 async function startClient(config) {
@@ -183,6 +194,26 @@ async function startClient(config) {
   const origin = `http://127.0.0.1:${joinServer.address().port}`;
   const vault = join(app.getPath("userData"), "client-session.bin");
   const trusted = (event) => event.sender === window?.webContents && new URL(event.senderFrame.url).origin === origin;
+  ipcMain.handle("nearshare:role-info", (event) => {
+    requireLocalWindow(event, origin);
+    return { hosting: false, lastRole: config.mode };
+  });
+  ipcMain.handle("nearshare:start-host", async (event) => {
+    requireLocalWindow(event, origin);
+    await switchRole(config, "host");
+  });
+  ipcMain.handle("nearshare:remember-join", async (event) => {
+    requireLocalWindow(event, origin);
+    if (config.mode === "join") return;
+    config.mode = "join";
+    await writeFile(settings, JSON.stringify(config));
+  });
+  let discovery;
+  ipcMain.handle("nearshare:discover", async (event) => {
+    requireLocalWindow(event, origin);
+    discovery ??= discoverHosts().finally(() => { discovery = undefined; });
+    return discovery;
+  });
   let vaultWrite = Promise.resolve();
   async function writeVault(value) {
     if (value === null) { await rm(vault, { force: true }); return; }
@@ -261,7 +292,6 @@ async function startClient(config) {
   tray.setToolTip("NearShare client");
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: "Open NearShare", click: () => { window.show(); window.focus(); } },
-    { label: "Settings · Switch to Host", click: () => void switchRole(config, "host") },
     { label: "Quit", click: () => app.quit() },
   ]));
 }

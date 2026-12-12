@@ -31,7 +31,7 @@ function fromLocation(): Screen {
 }
 
 export function Workspace({ hostHub, inbox }: { hostHub?: ReactNode; inbox?: ReactNode }) {
-  const { host } = useTransportContext();
+  const { host, disconnect } = useTransportContext();
   const { devices, dragging, remoteDrag, setActiveDevice, setDragging, bridge } = useNearShare(useShallow((state) => ({
     devices: state.devices, dragging: state.dragging, remoteDrag: state.remoteDrag, setActiveDevice: state.setActiveDevice,
     setDragging: state.setDragging, bridge: state.bridge,
@@ -123,6 +123,7 @@ export function Workspace({ hostHub, inbox }: { hostHub?: ReactNode; inbox?: Rea
           <Panel title="Appearance" hint="Set your accent, theme and contrast." action={<AppearanceButton />} />
           <ClipboardPanel />
           {!host && <ConnectionDiagnostics server={getServerBase()} />}
+          {!host && <Panel title="Session" action={<Action className="min-h-12" onClick={disconnect}>Leave session</Action>} />}
         </div>
       </main>
     </div>
