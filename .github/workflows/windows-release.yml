@@ -1,0 +1,62 @@
+name: Build Windows release asset
+
+on:
+  push:
+    branches: ['codex/nearshare-*']
+    paths: ['.github/workflows/windows-release.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Check and package
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          npm install --global pnpm@11.25.0
+          pnpm install --frozen-lockfile
+          pnpm check
+          pnpm test:protocol
+          pnpm test:history
+          pnpm build
+          pnpm --filter @nearshare/desktop exec electron-builder --win --x64 '--config.directories.output=dist/github-release' '--publish=never'
+      - name: Upload verified installer to draft release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $repo = "repos/$env:GITHUB_REPOSITORY"
+          $release = gh api "$repo/releases?per_page=50" | ConvertFrom-Json | Where-Object { $_.tag_name -eq "v$version" }
+          if (-not $release -or -not $release.draft -or $release.target_commitish -ne $env:GITHUB_SHA) {
+            throw "Create a draft release for v$version targeting this exact commit before running the workflow."
+          }
+          $name = "NearShare-Windows-x64-$version.exe"
+          $existing = $release.assets | Where-Object name -eq $name
+          if ($existing -and $existing.state -eq 'starter' -and $existing.size -eq 0) {
+            gh api -X DELETE "$repo/releases/assets/$($existing.id)"
+            $existing = $null
+          }
+          if ($existing) { throw "A Windows installer already exists on this release." }
+          $file = Get-Item -LiteralPath "packages/desktop/dist/github-release/NearShare Setup $version.exe"
+          $hash = 'sha256:' + (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          $endpoint = $release.upload_url.Split('{')[0] + "?name=$name"
+          $asset = gh api -X POST $endpoint --input $file.FullName -H 'Content-Type: application/octet-stream' | ConvertFrom-Json
+          if ($asset.state -ne 'uploaded' -or $asset.size -ne $file.Length -or $asset.digest -ne $hash) {
+            throw "GitHub did not verify the uploaded installer."
+          }
+          Write-Output "$name $($asset.size) $($asset.digest)"
