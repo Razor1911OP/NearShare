@@ -1,3 +1,4 @@
+import { useTransportContext } from "../nearshare/transport-provider";
 import { useShallow } from "zustand/react/shallow";
 import { toast } from "sonner";
 import { motion } from "framer-motion";
@@ -22,9 +23,10 @@ import { saveTransferFile } from "./save-file";
 
 export function TransfersPanel() {
   const { transfers, devices, live, hostName } = useNearShare(useShallow((state) => ({ transfers: state.transfers, devices: state.devices, live: state.live, hostName: state.hostName })));
+  const {host}=useTransportContext();
   const active = transfers.find((t) => t.state === "active") ?? transfers[0];
   const base = getServerBase();
-  const privateMode = Boolean(clientSession(base)?.sessionKey);
+  const privateMode = !host && Boolean(clientSession(base)?.sessionKey);
   const rest = transfers.filter((t) => t.id !== active?.id);
   const nameOf = (id: string) =>
     id === "host" ? hostName : (devices.find((d) => d.id === id)?.name ?? "Unknown device");
@@ -44,7 +46,7 @@ export function TransfersPanel() {
       <div className="flex flex-col gap-5 sm:flex-row sm:items-center">
         <ProgressRing
           value={active.progress}
-          sub={active.state === "active" ? "in flight" : active.state}
+          sub={active.state === "active" ? active.progress===1?"verifying":"in flight" : active.state}
         />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
@@ -71,12 +73,13 @@ export function TransfersPanel() {
           </dl>
 
           <div className="mt-4 flex flex-wrap items-center gap-2">
+            <span className="ns-mode">{active.direct?"Direct":"Standard"}</span>
             <Chip tone="primary">
               <ShieldCheck className="h-3 w-3" /> {active.encryption}
             </Chip>
             {active.verified && (
               <Chip tone="positive">
-                <CheckCircle2 className="h-3 w-3" /> Integrity verified
+                <CheckCircle2 className="ns-check h-3 w-3" /> Integrity verified
               </Chip>
             )}
             {active.state === "failed" && (
@@ -88,7 +91,7 @@ export function TransfersPanel() {
 
           {privateMode && !canSavePrivateDownload() && active.files?.length ? (
             <p className="mt-3 text-xs">Open the NearShare app to save Private downloads.</p>
-          ) : active.uploadId && active.files && active.files.length > 0 && (
+          ) : !active.direct && active.uploadId && active.files && active.files.length > 0 && (
             <ul className="mt-3 flex flex-wrap gap-2">
               {active.files.map((f) => (
                 <li key={f.relativePath}>
@@ -96,7 +99,7 @@ export function TransfersPanel() {
                     type="button"
                     onClick={async () => {
                       try {
-                        await saveTransferFile(active.uploadId!, f);
+                        await saveTransferFile(active.uploadId!, f,host?.token);
                       } catch (error) {
                         if (!(error instanceof DOMException && error.name === "AbortError")) {
                           toast.error(error instanceof Error ? error.message : "Download failed");
@@ -134,7 +137,7 @@ export function TransfersPanel() {
                   ? "done"
                   : t.state === "failed"
                     ? "failed"
-                    : `${Math.round(t.progress * 100)}%`}
+                    : `${t.direct?"Direct":"Standard"} · ${Math.round(t.progress * 100)}% · ${t.speedMbps} Mb/s · ${etaFor(t)}`}
               </span>
             </motion.li>
           ))}

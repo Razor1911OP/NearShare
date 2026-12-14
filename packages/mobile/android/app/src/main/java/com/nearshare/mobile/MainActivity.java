@@ -7,6 +7,7 @@ import com.getcapacitor.BridgeActivity;
 public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle state) {
+        registerPlugin(NearShareInbox.class);
         registerPlugin(ShareReceiver.class);
         registerPlugin(NearShareNetwork.class);
         registerPlugin(TransferHistory.class);

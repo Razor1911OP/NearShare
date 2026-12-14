@@ -9,7 +9,9 @@ import { createHash, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { createReadStream } from "node:fs";
 import { once } from "node:events";
+import { setTimeout as delay } from "node:timers/promises";
 import { discoverHosts } from "./discovery.mjs";
+import { registerInbox } from "./inbox.mjs";
 import { openHistory } from "./history.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -23,7 +25,13 @@ let tray;
 let quitting = false;
 let historyDatabase;
 
+const windowsChrome = process.platform === "win32" ? {
+  titleBarStyle: "hidden", titleBarOverlay: { color: "#00000000", symbolColor: "#64748b", height: 48 },
+  backgroundMaterial: "mica", minWidth: 840, minHeight: 560, autoHideMenuBar: true,
+} : {};
+
 async function start() {
+  if (process.platform === "win32") Menu.setApplicationMenu(null);
   await mkdir(dirname(settings), { recursive: true });
   let config = {};
   try {
@@ -60,6 +68,7 @@ async function start() {
   });
   const origin = new URL(`http://127.0.0.1:${port}`).origin;
   registerHistory(origin);
+  registerInbox({origin,requireLocalWindow,inbox,adminToken});
   ipcMain.handle("nearshare:role-info", (event) => {
     requireLocalWindow(event, origin);
     return { hosting: true, lastRole: "host" };
@@ -84,7 +93,7 @@ async function start() {
     shell.showItemInFolder(file);
   });
 
-  window = new BrowserWindow({ width: 1280, height: 820, icon, show: false,
+  window = new BrowserWindow({ ...windowsChrome, width: 1280, height: 820, icon, show: false,
     webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, backgroundThrottling: false,
       preload: fileURLToPath(new URL("./preload.cjs", import.meta.url)) },
   });
@@ -187,7 +196,52 @@ function requireLocalWindow(event, origin) {
   }
 }
 
+async function waitForWindowsVaultKey(ciphertext) {
+  if (process.platform !== "win32" || ciphertext.toString("ascii", 0, 3) !== "v10") return;
+  // Chromium can return ciphertext before its new DPAPI-wrapped key reaches disk.
+  // Electron issue #55978 tracks the deferred write of Local State on Windows.
+  const localState = join(app.getPath("userData"), "Local State");
+  const deadline = Date.now() + 15_000;
+  while (Date.now() < deadline) {
+    try {
+      const data = JSON.parse(await readFile(localState, "utf8"));
+      if (typeof data.os_crypt?.encrypted_key === "string" && data.os_crypt.encrypted_key) return;
+    } catch (error) {
+      if (error.code !== "ENOENT" && !(error instanceof SyntaxError)) throw error;
+    }
+    await delay(125);
+  }
+  throw new Error("Windows did not finish initializing secure session storage.");
+}
+
 function registerHistory(origin) {
+  // The loopback Join server uses a different port after relaunch. Keep only
+  // non-secret display preferences here, independent of the per-origin vault.
+  const preferencePath = join(app.getPath("userData"), "appearance.json");
+  const keys = ["ns-inbox-prefs","ns-theme","ns-accent","ns-contrast","ns-direct"];
+  let saving = Promise.resolve();
+  ipcMain.handle("nearshare:preferences",async(event,changes)=>{
+    requireLocalWindow(event,origin);
+    const commit=saving.catch(()=>{}).then(async()=>{
+      const values=JSON.parse(await readFile(preferencePath,"utf8").catch(()=>"{}"));
+      if(changes){
+        for(const key of keys){
+          if(typeof changes[key]==="string"&&changes[key].length<2048)values[key]=changes[key];
+        }
+        await writeFile(preferencePath+".tmp",JSON.stringify(values));
+        await rename(preferencePath+".tmp",preferencePath);
+      }
+      return values;
+    });
+    saving=commit;
+    return commit;
+  });
+  ipcMain.handle("nearshare:chrome", (event, dark) => {
+    requireLocalWindow(event, origin);
+    if (process.platform === "win32") window.setTitleBarOverlay({
+      color: "#00000000", symbolColor: dark === true ? "#f1f5f9" : "#1e293b", height: 48,
+    });
+  });
   const store = () => historyDatabase ??= openHistory(join(app.getPath("userData"), "transfer-history.sqlite"));
   ipcMain.handle("nearshare:history-read", (event) => {
     requireLocalWindow(event, origin);
@@ -227,6 +281,7 @@ async function startClient(config) {
   await once(joinServer, "listening");
   const origin = `http://127.0.0.1:${joinServer.address().port}`;
   registerHistory(origin);
+  registerInbox({origin,requireLocalWindow});
   const vault = join(app.getPath("userData"), "client-session.bin");
   const trusted = (event) => event.sender === window?.webContents && new URL(event.senderFrame.url).origin === origin;
   ipcMain.handle("nearshare:role-info", (event) => {
@@ -250,20 +305,52 @@ async function startClient(config) {
     return discovery;
   });
   let vaultWrite = Promise.resolve();
+  const deviceIdFile = join(app.getPath("userData"), "client-device-id");
+  let deviceId;
+  const validDeviceId = (value) => typeof value === "string" && /^[a-zA-Z0-9._:-]{1,120}$/.test(value);
+
   async function writeVault(value) {
     if (value === null) { await rm(vault, { force: true }); return; }
     const encrypted = await safeStorage.encryptStringAsync(value);
+    await waitForWindowsVaultKey(encrypted);
     const temporary = vault + ".tmp";
-    await writeFile(temporary, encrypted);
+    await writeFile(temporary, encrypted, { flush: true });
     await rename(temporary, vault);
   }
-  ipcMain.handle("nearshare:vault-read", async (event) => {
-    if (!trusted(event) || !await safeStorage.isAsyncEncryptionAvailable()) return null;
+  async function readVault() {
+    if (!await safeStorage.isAsyncEncryptionAvailable()) return null;
     try {
-      await vaultWrite;
+      await vaultWrite.catch(() => {});
       const data = await safeStorage.decryptStringAsync(await readFile(vault));
       return data.result;
     } catch { return null; }
+  }
+  function storedDeviceId(saved) {
+    deviceId ??= (async () => {
+      const current = await readFile(deviceIdFile, "utf8").catch((error) => {
+        if (error.code !== "ENOENT") throw error;
+        return "";
+      });
+      if (validDeviceId(current)) return current;
+      let prior;
+      try { prior = JSON.parse(saved ?? await readVault())?.id; } catch {}
+      const id = validDeviceId(prior) ? prior : randomUUID();
+      await writeFile(deviceIdFile + ".tmp", id, { flush: true });
+      await rename(deviceIdFile + ".tmp", deviceIdFile);
+      return id;
+    })().catch((error) => { deviceId = undefined; throw error; });
+    return deviceId;
+  }
+  ipcMain.handle("nearshare:device-id", (event) => {
+    requireLocalWindow(event, origin);
+    return storedDeviceId();
+  });
+  ipcMain.handle("nearshare:vault-read", async (event) => {
+    if (!trusted(event)) return null;
+    const saved = await readVault();
+    // Remember a legacy identity before the renderer can clear an expired token.
+    if (saved) await storedDeviceId(saved).catch(() => {});
+    return saved;
   });
   ipcMain.handle("nearshare:vault-write", async (event, value) => {
     if (!trusted(event)) return;
@@ -312,8 +399,8 @@ async function startClient(config) {
   ipcMain.handle("nearshare:private-download-finish", async (event, id, complete) => {
     if (trusted(event)) await finishPrivateDownload(id, complete === true);
   });
-  window = new BrowserWindow({ width: 1140, height: 760, icon, show: !process.argv.includes("--hidden"),
-    webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, preload: fileURLToPath(new URL("./preload.cjs", import.meta.url)) },
+  window = new BrowserWindow({ ...windowsChrome, width: 1140, height: 760, icon, show: !process.argv.includes("--hidden"),
+    webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, backgroundThrottling: false, preload: fileURLToPath(new URL("./preload.cjs", import.meta.url)) },
   });
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   window.webContents.on("will-navigate", (event, url) => {
@@ -325,6 +412,7 @@ async function startClient(config) {
   await window.loadURL(`${origin}/join`);
   tray = new Tray(nativeImage.createFromPath(icon).resize({ width: 20, height: 20 }));
   tray.setToolTip("NearShare client");
+  tray.on("double-click", () => { window.show(); window.focus(); });
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: "Open NearShare", click: () => { window.show(); window.focus(); } },
     { label: "Quit", click: () => app.quit() },

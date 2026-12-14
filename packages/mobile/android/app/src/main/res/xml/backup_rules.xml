@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <full-backup-content>
+    <exclude domain="file" path="inbox/" />
+    <exclude domain="file" path="incoming/" />
+    <exclude domain="sharedpref" path="nearshare-vault.xml" />
     <exclude domain="database" path="transfer-history.sqlite" />
     <exclude domain="database" path="transfer-history.sqlite-wal" />
     <exclude domain="database" path="transfer-history.sqlite-shm" />

@@ -2,6 +2,7 @@
   "appId": "com.nearshare.mobile",
   "appName": "NearShare",
   "webDir": "../ui/dist/mobile",
+  "loggingBehavior": "none",
   "server": {
     "androidScheme": "http"
   }

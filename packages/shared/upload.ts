@@ -31,6 +31,7 @@ export interface UploadProgress {
 }
 
 interface StartBody {
+  direct?: boolean;
   ok?: boolean;
   error?: string;
   uploadId: string;
@@ -89,9 +90,15 @@ async function transferRequest<T extends { ok?: boolean; error?: string }>(
     } catch (err) {
       lastErr = err;
       cancellation?.throwIfAborted();
-      if (status !== undefined && status < 500 && status !== 408 && status !== 429) throw err;
+      if (
+        status === 507 ||
+        (status !== undefined && status < 500 && status !== 408 && status !== 429)
+      )
+        throw err;
       if (attempt + 1 < MAX_ATTEMPTS) {
-        await new Promise((resolve) => setTimeout(resolve, 300 * 2 ** attempt + Math.random() * 200));
+        await new Promise((resolve) =>
+          setTimeout(resolve, 300 * 2 ** attempt + Math.random() * 200),
+        );
       }
     }
   }
@@ -111,11 +118,15 @@ export async function uploadFiles(opts: {
   targetId?: string;
   note?: string;
   recovery?: { uploadId: string };
-  onSession?: (uploadId: string) => void;
+  direct?: boolean;
+  onSession?: (uploadId: string, direct: boolean) => void;
   onProgress?: (p: UploadProgress) => void;
 }): Promise<HostUpload> {
   const { apiUrl, fetcher = fetch, senderId, senderName, note = "", onProgress } = opts;
-  const staged = opts.staged.map((entry) => ({ ...entry, relativePath: safePath(entry.relativePath || entry.file.name) }));
+  const staged = opts.staged.map((entry) => ({
+    ...entry,
+    relativePath: safePath(entry.relativePath || entry.file.name),
+  }));
   if (!staged.length) throw new Error("No files selected");
 
   const effectiveTarget = !opts.targetId || opts.targetId === "host" ? "" : opts.targetId;
@@ -129,19 +140,32 @@ export async function uploadFiles(opts: {
     /* ignore */
   }
 
+  // Tune the next session to roughly one quarter second per chunk. The size
+  // never changes under a persisted range map or during a resume.
+  const speedKey = "ns.transfer.bps." + apiUrl("/api");
+  const ceiling = staged.some(({ file }) => !(file instanceof Blob)) ? 4 * MIB : 8 * MIB;
+  let preferred = totalBytes >= 512 * MIB ? ceiling : 0;
+  if (opts.direct && totalBytes >= 16 * MIB) {
+    let recent = 0;
+    try {
+      recent = Number(sessionStorage.getItem(speedKey));
+    } catch {}
+    if (Number.isFinite(recent) && recent > 0) {
+      preferred = Math.max(256 * 1024, Math.min(ceiling, 2 ** Math.round(Math.log2(recent / 4))));
+    }
+  }
   const startRes = await fetcher(apiUrl("/api/upload/session/start"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
+      direct: opts.direct,
       senderId,
       senderName,
       targetId: effectiveTarget,
       note,
       resumeUploadId: opts.recovery?.uploadId || remembered,
       ...(opts.recovery ? { recover: true } : {}),
-      ...(totalBytes >= 512 * MIB
-        ? { preferredChunkSize: staged.some(({ file }) => !(file instanceof Blob)) ? 4 * MIB : 8 * MIB }
-        : {}),
+      ...(preferred ? { preferredChunkSize: preferred } : {}),
       files: staged.map((e) => ({
         name: e.file.name,
         relativePath: e.relativePath || e.file.name,
@@ -159,7 +183,7 @@ export async function uploadFiles(opts: {
 
   const uploadId = start.uploadId;
   if (!uploadId) throw new Error("Host returned no upload session.");
-  opts.onSession?.(uploadId);
+  opts.onSession?.(uploadId, Boolean(start.direct));
   const chunkSize = Number(start.chunkSize) || 1024 * 1024;
   const remote = start.files ?? [];
   try {
@@ -179,6 +203,7 @@ export async function uploadFiles(opts: {
 
   const startedAt = Date.now();
   const baseline = uploadedBytes;
+  let lastReport = 0;
   let lastTick = startedAt;
   let lastBytes = uploadedBytes;
   let bps = 0;
@@ -193,6 +218,8 @@ export async function uploadFiles(opts: {
       lastTick = now;
       lastBytes = uploadedBytes;
     }
+    if (now - lastReport < 100 && delta !== 0 && uploadedBytes !== totalBytes) return;
+    lastReport = now;
     const avg = ((uploadedBytes - baseline) * 1000) / Math.max(1, now - startedAt);
     onProgress?.({
       progress: totalBytes > 0 ? Math.min(1, uploadedBytes / totalBytes) : 0,
@@ -204,46 +231,78 @@ export async function uploadFiles(opts: {
   emit(0);
 
   const sha256s: string[] = [];
-  for (let fileIndex = 0; fileIndex < staged.length; fileIndex++) {
-    const file = staged[fileIndex]!.file;
-    const { totalChunks, done } = perFile[fileIndex]!;
-    const pending: number[] = [];
-    for (let c = 0; c < totalChunks; c++) if (!done.has(c)) pending.push(c);
-    const cancel = new AbortController();
-    const digest = file instanceof Blob ? sha256(file, cancel.signal) : file.digest();
-    void digest.catch((error) => cancel.abort(error));
-    let cursor = 0;
-    const workers = Array.from({ length: Math.min(PARALLEL_CHUNKS, pending.length) }, async () => {
-      try {
-        while (cursor < pending.length) {
-          cancel.signal.throwIfAborted();
-          const chunkIndex = pending[cursor++]!;
-          const startByte = chunkIndex * chunkSize;
-          const blob = await file.slice(startByte, Math.min(startByte + chunkSize, file.size));
-          await transferRequest(
-            fetcher,
-            apiUrl(`/api/upload/session/${encodeURIComponent(uploadId)}/chunk?fileIndex=${fileIndex}&chunkIndex=${chunkIndex}`),
-            { method: "PUT", headers: { "Content-Type": "application/octet-stream" }, body: blob },
-            180_000,
-            cancel.signal,
-          );
-          emit(blob.size);
-        }
-      } catch (error) {
-        cancel.abort(error);
-        throw error;
-      }
-    });
-    const settled = await Promise.allSettled([digest, ...workers]);
-    const failure = settled.find((result) => result.status === "rejected");
-    if (failure) throw failure.reason;
-    sha256s.push(await digest);
-  }
+  // Share the same request budget between files. Each lane advances independently.
+  const lanes = start.direct ? Math.min(staged.length, 2) : 1;
+  const permits = staged.some(({ file }) => !(file instanceof Blob)) ? 2 : PARALLEL_CHUNKS;
+  const cancel = new AbortController();
+  let nextFile = 0;
+  const tasks = Array.from({ length: lanes }, async () => {
+    while (nextFile < staged.length) {
+      cancel.signal.throwIfAborted();
+      const fileIndex = nextFile++;
+      const file = staged[fileIndex]!.file;
+      const { totalChunks, done } = perFile[fileIndex]!;
+      const pending: number[] = [];
+      for (let c = 0; c < totalChunks; c++) if (!done.has(c)) pending.push(c);
+      const digest = file instanceof Blob ? sha256(file, cancel.signal) : file.digest();
+      void digest.catch((error) => cancel.abort(error));
+      let cursor = 0;
+      const workers = Array.from(
+        { length: Math.min(Math.floor(permits / lanes), pending.length) },
+        async () => {
+          try {
+            while (cursor < pending.length) {
+              cancel.signal.throwIfAborted();
+              const chunkIndex = pending[cursor++]!;
+              const startByte = chunkIndex * chunkSize;
+              const blob = await file.slice(startByte, Math.min(startByte + chunkSize, file.size));
+              await transferRequest(
+                fetcher,
+                apiUrl(
+                  `/api/upload/session/${encodeURIComponent(uploadId)}/chunk?fileIndex=${fileIndex}&chunkIndex=${chunkIndex}`,
+                ),
+                {
+                  method: "PUT",
+                  headers: { "Content-Type": "application/octet-stream" },
+                  body: blob,
+                },
+                180_000,
+                cancel.signal,
+              );
+              emit(blob.size);
+            }
+          } catch (error) {
+            cancel.abort(error);
+            throw error;
+          }
+        },
+      );
+      const settled = await Promise.allSettled([digest, ...workers]);
+      const failure = settled.find((result) => result.status === "rejected");
+      if (failure) throw failure.reason;
+      sha256s[fileIndex] = await digest;
+    }
+  });
+  const outcomes = await Promise.allSettled(tasks);
+  const failed = outcomes.find((t) => t.status === "rejected");
+  if (failed) throw failed.reason;
 
+  if (start.direct && uploadedBytes - baseline >= 16 * MIB) {
+    try {
+      sessionStorage.setItem(
+        speedKey,
+        String(((uploadedBytes - baseline) * 1000) / Math.max(1, Date.now() - startedAt)),
+      );
+    } catch {}
+  }
   const complete = await transferRequest<{ ok?: boolean; error?: string; upload?: HostUpload }>(
     fetcher,
     apiUrl(`/api/upload/session/${encodeURIComponent(uploadId)}/complete`),
-    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sha256s }) },
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sha256s }),
+    },
     600_000,
   );
   if (!complete.upload || complete.upload.files.length !== staged.length) {
@@ -263,5 +322,3 @@ export async function uploadFiles(opts: {
   }
   return { ...complete.upload, verified: true };
 }
-
-

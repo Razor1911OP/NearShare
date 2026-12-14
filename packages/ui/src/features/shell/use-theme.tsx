@@ -4,42 +4,74 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from "
 import { MotionConfig } from "framer-motion";
 
 export const accents = ["orange", "green", "cyan", "purple", "red", "yellow"] as const;
-type Accent = typeof accents[number];
-type Mode = "light" | "dark";
+type Accent = (typeof accents)[number];
+type Mode = "light" | "dark" | "system";
 type Appearance = { mode: Mode; contrast: boolean; accent: Accent };
-const defaults: Appearance = { mode: "light", contrast: false, accent: "cyan" };
-const ThemeContext = createContext<{ appearance: Appearance; update: (change: Partial<Appearance>) => void } | null>(null);
+const defaults: Appearance = { mode: "system", contrast: false, accent: "cyan" };
+const ThemeContext = createContext<{
+  appearance: Appearance;
+  update: (change: Partial<Appearance>) => void;
+} | null>(null);
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [appearance, setAppearance] = useState(defaults);
 
   useEffect(() => {
-    const preferred: Mode = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-    try {
-      const mode = localStorage.getItem("ns-theme");
-      const accent = accents.find((value) => value === localStorage.getItem("ns-accent"));
-      setAppearance({
-        mode: mode === "light" || mode === "dark" ? mode : preferred,
-        contrast: localStorage.getItem("ns-contrast") === "1",
-        accent: accent ?? defaults.accent,
-      });
-    } catch {
-      setAppearance({ ...defaults, mode: preferred });
+    let mounted = true;
+    async function load() {
+      const saved = await window.nearShareDesktop?.preferences().catch(() => undefined);
+      if (!mounted) return;
+      const preferred: Mode = "system";
+      try {
+        if (saved)
+          for (const key of [
+            "ns-inbox-prefs",
+            "ns-theme",
+            "ns-accent",
+            "ns-contrast",
+            "ns-direct",
+          ]) {
+            if (saved[key] !== undefined) localStorage.setItem(key, saved[key]);
+          }
+        const mode = localStorage.getItem("ns-theme");
+        const accent = accents.find((value) => value === localStorage.getItem("ns-accent"));
+        setAppearance({
+          mode: mode === "light" || mode === "dark" ? mode : preferred,
+          contrast: localStorage.getItem("ns-contrast") === "1",
+          accent: accent ?? defaults.accent,
+        });
+      } catch {
+        setAppearance({ ...defaults, mode: preferred });
+      }
     }
+    void load();
+    return () => {
+      mounted = false;
+    };
   }, []);
 
   useEffect(() => {
-    const root = document.documentElement;
-    root.classList.toggle("dark", appearance.mode === "dark");
-    root.classList.toggle("contrast-high", appearance.contrast);
-    root.dataset.accent = appearance.accent;
-    root.style.colorScheme = appearance.mode;
+    const media = matchMedia("(prefers-color-scheme: dark)");
+    const apply = () => {
+      const dark = appearance.mode === "system" ? media.matches : appearance.mode === "dark";
+      void window.nearShareDesktop?.chrome(dark);
+      const root = document.documentElement;
+      root.classList.toggle("dark", dark);
+      root.classList.toggle("contrast-high", appearance.contrast);
+      root.dataset.accent = appearance.accent;
+      root.style.colorScheme = dark ? "dark" : "light";
+    };
+    apply();
+    media.addEventListener("change", apply);
+    return () => media.removeEventListener("change", apply);
   }, [appearance]);
 
   useEffect(() => {
     const closeDialog = (event: Event) => {
       if (event.defaultPrevented) return;
-      const dialog = Array.from(document.querySelectorAll<HTMLDialogElement>("dialog[open]")).at(-1);
+      const dialog = Array.from(document.querySelectorAll<HTMLDialogElement>("dialog[open]")).at(
+        -1,
+      );
       if (!dialog) return;
       dialog.close();
       event.preventDefault();
@@ -51,13 +83,26 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   function update(change: Partial<Appearance>) {
     const next = { ...appearance, ...change };
     setAppearance(next);
+    void window.nearShareDesktop
+      ?.preferences({
+        "ns-theme": next.mode,
+        "ns-contrast": next.contrast ? "1" : "0",
+        "ns-accent": next.accent,
+      })
+      .catch(() => {});
     try {
       localStorage.setItem("ns-theme", next.mode);
       localStorage.setItem("ns-contrast", next.contrast ? "1" : "0");
       localStorage.setItem("ns-accent", next.accent);
-    } catch { /* Apply the preferences for this page even when storage is unavailable. */ }
+    } catch {
+      /* Apply the preferences for this page even when storage is unavailable. */
+    }
   }
-  return <ThemeContext.Provider value={{ appearance, update }}><MotionConfig reducedMotion="user">{children}</MotionConfig></ThemeContext.Provider>;
+  return (
+    <ThemeContext.Provider value={{ appearance, update }}>
+      <MotionConfig reducedMotion="user">{children}</MotionConfig>
+    </ThemeContext.Provider>
+  );
 }
 
 export function useTheme() {

@@ -4,6 +4,13 @@ import {
 } from "./private-http.mjs";
 import { maxPrivateRecordBytes } from "./private-record.mjs";
 
+export class UnverifiedPrivateResponse extends Error {
+  constructor(status, cause) {
+    super("Could not verify the Private response.", { cause });
+    this.status = status;
+  }
+}
+
 async function* readBody(body) {
   if (!body) return;
   const reader = body.getReader();
@@ -48,7 +55,7 @@ export async function privateFetch(url, init, { token, sessionKey }) {
     }, readBody(response.body));
   } catch (error) {
     await response.body?.cancel().catch(() => {});
-    throw error;
+    throw new UnverifiedPrivateResponse(response.status, error);
   }
   return new Response(new ReadableStream({
     async pull(controller) {

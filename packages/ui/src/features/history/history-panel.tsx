@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDownLeft, ArrowUpRight, History, X } from "lucide-react";
 import { toast } from "sonner";
+import { Pill, Skeleton } from "../shell/app-frame";
 import { Action } from "@/components/ns/action";
 import { formatBytes } from "../nearshare/store";
 import { deleteHistoryEntry, loadHistory, setHistoryPreferences, useHistory, type HistoryEntry, type HistoryStatus } from "./history";
@@ -67,7 +68,7 @@ export function HistoryPanel({ onResend, onDownload, onReveal }: {
       <History aria-hidden className="size-6 shrink-0 text-primary" />
       <h2 id="history-title" className="text-xl font-semibold">File history</h2>
     </div>
-    {state === "loading" && <p role="status" className="text-sm">Loading device history…</p>}
+    {state === "loading" && <Skeleton />}
     {state === "error" && <div role="alert" className="space-y-2">
       <p className="text-sm text-destructive">{error || "History storage is unavailable."}</p>
       <Action className="min-h-12" onClick={() => void loadHistory()}>Try again</Action>
@@ -96,8 +97,8 @@ export function HistoryPanel({ onResend, onDownload, onReveal }: {
     </details>}
     {!preferences.enabled ? <p className="text-sm text-muted-foreground">File history is off.</p> : state !== "loading" && <>
       <div className="flex flex-wrap gap-2" role="group" aria-label="Direction">
-        {directions.map((value) => <Action key={value} className="min-h-12" aria-pressed={value === direction}
-          variant={value === direction ? "primary" : "quiet"} onClick={() => setDirection(value)}>{value}</Action>)}
+        {directions.map((value) => <Action key={value} className="ns-segment min-h-12" aria-pressed={value === direction}
+          variant="ghost" onClick={() => setDirection(value)}>{value===direction && <Pill id="history-direction"/>}{value}</Action>)}
       </div>
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
         <input className={field} type="search" aria-label="Search file names" placeholder="Search file names" value={search} onChange={(event) => setSearch(event.target.value)} />

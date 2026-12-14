@@ -1,3 +1,5 @@
+import { AppFrame } from '@/features/shell/app-frame';
+export const viewport = { width: 'device-width', initialScale: 1, viewportFit: 'cover' };
 import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
 import '../styles.css';
@@ -10,5 +12,5 @@ export const metadata: Metadata = {
 };
 
 export default function Layout({ children }: { children: ReactNode }) {
-  return <html lang="en"><body><ThemeProvider>{children}</ThemeProvider></body></html>;
+  return <html lang="en"><body><ThemeProvider><AppFrame>{children}</AppFrame></ThemeProvider></body></html>;
 }

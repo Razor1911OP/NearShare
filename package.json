@@ -1,6 +1,6 @@
 {
   "name": "nearshare",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "packageManager": "pnpm@11.25.0",
   "engines": {
@@ -13,6 +13,7 @@
     "check": "pnpm --filter @nearshare/ui check && node --check packages/host/server.js",
     "test:protocol": "node --test scripts/nearshare-roles.test.mjs scripts/network-diagnostics.test.mjs scripts/private-pairing.test.mjs",
     "test:history": "node --test scripts/history-storage.test.mjs",
+    "test:fresh": "node scripts/start-isolated-test.mjs",
     "desktop": "pnpm build && pnpm --filter @nearshare/desktop start",
     "package:desktop": "pnpm build && pnpm --filter @nearshare/desktop package",
     "mobile:sync": "pnpm --filter @nearshare/mobile sync"

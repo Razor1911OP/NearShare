@@ -19,7 +19,7 @@ const scopes = ["send", "receive", "notes", "clipboard"];
 const sessionDuration = 12 * 60 * 60_000;
 const pendingDuration = 5 * 60_000;
 
-export function createPairing(instance, onAudit = () => {}, initialPrivatePairing = null) {
+export function createPairing(instance, onAudit, { initialApproval, initialPrivatePairing }) {
   const adminToken = secret();
   const ttl = bounded(process.env.NEARSHARE_PAIRING_TTL_MS, 120_000, 100, 900_000);
   const limit = bounded(process.env.NEARSHARE_PAIRING_FAILURES, 5, 2, 20);
@@ -29,7 +29,7 @@ export function createPairing(instance, onAudit = () => {}, initialPrivatePairin
   const attempts = new Map();
   const challenges = new Map();
   const audit = [];
-  let approval = true;
+  let approval = initialApproval;
   let invitation;
   let privatePairing = initialPrivatePairing;
 
@@ -40,13 +40,17 @@ export function createPairing(instance, onAudit = () => {}, initialPrivatePairin
     onAudit(entry);
   }
 
-  function regenerate() {
+  function makeInvitation(mode) {
     let code;
     do { code = String(randomInt(0, 1_000_000)).padStart(6, "0"); } while (code === invitation?.code);
-    const exchange = privatePairing?.createInvitation(code);
-    invitation = { code, expiresAt: Date.now() + ttl, exchange };
+    return { code, expiresAt: Date.now() + ttl, exchange: mode?.createInvitation(code) };
+  }
+
+  function regenerate() {
+    invitation = makeInvitation(privatePairing);
     challenges.clear();
-    return { code, expiresAt: invitation.expiresAt };
+    const { code, expiresAt } = invitation;
+    return { code, expiresAt };
   }
   regenerate();
 
@@ -247,17 +251,26 @@ export function createPairing(instance, onAudit = () => {}, initialPrivatePairin
   return {
     requiresPrivate: () => Boolean(privatePairing),
     adminToken, admin, client, requestJoin, startPrivate, finishPrivate, decide, claim, revoke, state, audit, record,
-    setPrivate(mode) {
+    configure({ approval: nextApproval = approval, exchange: nextMode = privatePairing }, persist) {
       prune();
-      if (Boolean(mode) === Boolean(privatePairing)) return true;
-      if (clients.size || [...pending.values()].some((item) => item.status !== "denied")) return false;
-      privatePairing = mode;
-      regenerate();
-      record("private-pairing-setting-changed", { enabled: Boolean(mode) });
+      const privateChanged = Boolean(nextMode) !== Boolean(privatePairing);
+      if (privateChanged && (clients.size || [...pending.values()].some((item) => item.status !== "denied"))) return false;
+      if (!privateChanged && nextApproval === approval) return true;
+      const nextInvitation = privateChanged ? makeInvitation(nextMode) : invitation;
+      persist({ approval: nextApproval, privatePairing: Boolean(nextMode) });
+      if (privateChanged) {
+        privatePairing = nextMode;
+        invitation = nextInvitation;
+        challenges.clear();
+        record("private-pairing-setting-changed", { enabled: Boolean(nextMode) });
+      }
+      if (nextApproval !== approval) {
+        approval = nextApproval;
+        record("approval-setting-changed", { enabled: approval });
+      }
       return true;
     },
     regenerate() { record("code-regenerated"); return regenerate(); },
-    approval(value) { approval = value; record("approval-setting-changed", { enabled: value }); },
   };
 }
 

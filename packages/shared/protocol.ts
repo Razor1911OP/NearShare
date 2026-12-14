@@ -18,10 +18,13 @@ export interface HostUploadFile {
 }
 
 export interface HostUpload {
+  direct?: boolean;
   uploadId: string;
   senderId: string;
   senderName: string;
+  senderRole?: "host" | "client";
   targetId?: string;
+  targetRole?: "host" | "client";
   note?: string;
   files: HostUploadFile[];
   fileCount: number;
@@ -41,7 +44,10 @@ export interface HostClipboardItem {
 }
 
 export type HostMessage = {
+  uploadId?: string; senderId?:string; name?:string; total?:number; received?:number; private?:boolean;
   type: string;
+  host?: { id: string; name: string };
+  self?: HostDevice;
   devices?: HostDevice[];
   device?: HostDevice;
   sender?: HostDevice;

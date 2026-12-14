@@ -192,7 +192,7 @@ export function ConnectSheet() {
             </div>
             {(discovering || nearby) && <section className="mt-4" aria-label="Nearby hosts">
               <h4 className="text-sm font-semibold">Nearby hosts</h4>
-              {discovering && <p role="status" className="mt-1 text-sm text-muted-foreground">Looking for hosts on this network…</p>}
+              {discovering && <p role="status" className="ns-discover mt-1 text-sm text-muted-foreground">Looking for hosts on this network…</p>}
               {nearby?.length === 0 && <p className="mt-1 text-sm text-muted-foreground">No hosts found. Try a QR or enter the address under Advanced.</p>}
               {!!nearby?.length && <ul className="mt-2 grid gap-2">{nearby.map((host) => <li key={host.url}>
                 <Action className="min-h-12 w-full justify-start wrap-anywhere" aria-pressed={server === host.url}

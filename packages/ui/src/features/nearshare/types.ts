@@ -28,6 +28,7 @@ export interface TransferFile {
 }
 
 export interface Transfer {
+  direct?: boolean;
   id: string;
   fileName: string;
   bytes: number;

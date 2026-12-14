@@ -233,8 +233,9 @@ export function SendScreen({ active, onShare, resend, onResendHandled }: {
       {transfers.filter((entry) => entry.state === "active" || entry.state === "failed").slice(0, 4).map((entry) =>
         <li key={entry.id} className="surface-panel rounded-xl p-3">
           <p className="truncate text-sm font-semibold">{entry.fileName}</p>
+          <span className="ns-mode">{entry.direct ? "Direct" : "Standard"}</span>
           <progress className="transfer-progress mt-2" aria-label={"Progress for " + entry.fileName} max={1} value={entry.progress} />
-          <p className="mt-1 text-sm text-muted-foreground">{entry.state === "failed" ? entry.error : entry.speedMbps + " Mb/s"}{entry.state === "active" && entry.speedMbps > 0 ? " · " + Math.ceil(entry.bytes * (1 - entry.progress) * 8 / (entry.speedMbps * 1_000_000)) + "s left" : ""}</p>
+          <p className="mt-1 text-sm text-muted-foreground">{entry.state === "failed" ? entry.error : entry.progress===1?"Verifying file…":entry.speedMbps + " Mb/s"}{entry.state === "active" && entry.progress<1 && entry.speedMbps > 0 ? " · " + Math.ceil(entry.bytes * (1 - entry.progress) * 8 / (entry.speedMbps * 1_000_000)) + "s left" : ""}</p>
         </li>)}
     </ul>}
     <div className="send-bar" aria-label="Send actions">

@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { Pill } from "./app-frame";
 import { toast } from "sonner";
 import { useShallow } from "zustand/react/shallow";
 import { History, Inbox, MessageSquare, Send, Settings, Users, Radio } from "lucide-react";
@@ -9,6 +11,7 @@ import { Panel } from "@/components/ns/panel";
 import { DeviceCard } from "@/features/devices/device-card";
 import { DeviceSheet } from "@/features/devices/device-sheet";
 import { SendScreen } from "@/features/files/drop-panel";
+import { FileInbox } from "../transfers/inbox";
 import { TransfersPanel } from "@/features/transfers/transfers-panel";
 import { NotesPanel } from "@/features/notes/notes-panel";
 import { ClipboardPanel } from "@/features/clipboard/clipboard-panel";
@@ -17,6 +20,7 @@ import { useNearShare } from "@/features/nearshare/store";
 import { newId } from "@/features/nearshare/identity";
 import { getServerBase } from "@/features/nearshare/server-url";
 import { useTransportContext } from "@/features/nearshare/transport-provider";
+import { canDirect,nativeInbox } from "../transfers/direct";
 import { TopBar } from "./top-bar";
 import { AppearanceButton } from "./appearance";
 import { HistoryPanel } from "../history/history-panel";
@@ -40,12 +44,16 @@ export function Workspace({ hostHub, inbox, hostSessionAction }: { hostHub?: Rea
     setDragging: state.setDragging, bridge: state.bridge,
   })));
   const [screen, setScreen] = useState<Screen>("devices");
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
+  const [reverse, setReverse] = useState(false);
+  useEffect(()=>{ if(window.nearShareDesktop?.windows) setSlot(document.getElementById("title-tabs")); }, []);
   const [showHost, setShowHost] = useState(false);
   const [threadId, setThreadId] = useState<string | null>(null);
   const [resend, setResend] = useState<HistoryEntry>();
   const dragSession = useRef<string | null>(null);
   const lastMove = useRef(0);
   const navigate = useCallback((next: Screen) => {
+    setReverse(screens.findIndex(([key])=>key===next)<screens.findIndex(([key])=>key===fromLocation()));
     setScreen(next);
     if (location.hash !== "#" + next) history.pushState(null, "", "#" + next);
   }, []);
@@ -78,6 +86,18 @@ export function Workspace({ hostHub, inbox, hostSessionAction }: { hostHub?: Rea
     setDragging(false);
   };
 
+  const nav = <nav className="workspace-nav" aria-label="Sections" onKeyDown={event=>{
+    if(!["ArrowLeft","ArrowRight","Home","End"].includes(event.key)) return;
+    const links = Array.from(event.currentTarget.querySelectorAll("a"));
+    const next = event.key==="End" ? links.at(-1) : event.key==="Home" ? links[0] :
+      links[(links.indexOf(event.target as HTMLAnchorElement)+(event.key==="ArrowLeft"?-1:1)+links.length)%links.length];
+    event.preventDefault(); next?.focus(); next?.click();
+  }}>
+    {screens.map(([key, label, Icon]) => <a key={key} href={"#" + key} aria-current={screen === key ? "page" : undefined}
+      onClick={(event) => { event.preventDefault(); navigate(key); }}>
+      {screen===key && <Pill id="workspace-pill" />}<Icon aria-hidden size={18} /><span>{label}</span>
+    </a>)}
+  </nav>;
   return <div className="ambient-field app-workspace min-h-dvh px-3 sm:px-6"
     onDragEnter={(event) => {
       if (!event.dataTransfer.types.includes("Files")) return;
@@ -95,13 +115,8 @@ export function Workspace({ hostHub, inbox, hostSessionAction }: { hostHub?: Rea
       {remoteDrag.name} is dragging files
     </div>}
     <div className="mx-auto max-w-[1100px]">
-      <nav className="workspace-nav" aria-label="Sections">
-        {screens.map(([key, label, Icon]) => <a key={key} href={"#" + key} aria-current={screen === key ? "page" : undefined}
-          onClick={(event) => { event.preventDefault(); navigate(key); }}>
-          <Icon aria-hidden size={18} /><span>{label}</span>
-        </a>)}
-      </nav>
-      <main className="space-y-4">
+      {slot ? createPortal(nav, slot) : nav}
+      <main className="space-y-4 ns-pages" data-reverse={reverse}>
         {hostHub && <div>
           <Action variant="quiet" aria-expanded={showHost} aria-controls="workspace-host" onClick={() => setShowHost(!showHost)}>
             <Radio size={16} aria-hidden /> Host Hub
@@ -122,7 +137,7 @@ export function Workspace({ hostHub, inbox, hostSessionAction }: { hostHub?: Rea
         </div>
         <div className="send-view" hidden={screen !== "send"}><SendScreen active={screen === "send"} onShare={showSend}
           resend={resend} onResendHandled={() => setResend(undefined)} /></div>
-        <div hidden={screen !== "inbox"}>{inbox ?? <TransfersPanel />}</div>
+        <div hidden={screen !== "inbox"}>{inbox ?? (screen==="inbox" && <div className="space-y-4"><FileInbox onSend={showSend}/><TransfersPanel /></div>)}</div>
         {screen === "history" && <HistoryPanel onReveal={host && window.nearShareDesktop
           ? (entry, index) => window.nearShareDesktop!.revealInbox(entry.id, entry.files[index]!.relativePath) : undefined} onResend={(entry) => {
           if (entry.status !== "Completed" && (entry.localHost !== Boolean(host) ||
@@ -140,6 +155,13 @@ export function Workspace({ hostHub, inbox, hostSessionAction }: { hostHub?: Rea
         <div hidden={screen !== "notes"}><NotesPanel threadId={threadId} setThreadId={setThreadId} /></div>
         <div hidden={screen !== "settings"} className="space-y-4">
           <Panel title="Appearance" hint="Set your accent, theme and contrast." action={<AppearanceButton />} />
+          {nativeInbox() && <Panel title="NearShare Direct" hint={host?"Stream to the selected host inbox.":"Automatically save verified files from paired apps in your local NearShare inbox."}>
+            <label className="flex items-center gap-3 text-sm"><input type="checkbox" defaultChecked={canDirect()} onChange={event=>{
+              void window.nearShareDesktop?.preferences({"ns-direct":event.target.checked?"on":"off"}).catch(()=>{});
+              localStorage.setItem("ns-direct",event.target.checked?"on":"off");
+              bridge?.send({type:"direct-ready",version:event.target.checked?1:0});
+            }}/> Use Direct with compatible apps</label>
+          </Panel>}
           <ClipboardPanel />
           {!host && <ConnectionDiagnostics server={getServerBase()} />}
           {host ? hostSessionAction && <Panel title="Session" action={hostSessionAction} /> :

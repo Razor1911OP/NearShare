@@ -13,9 +13,12 @@ const temp = await realpath(tmpdir());
 const inbox = await mkdtemp(join(temp, "nearshare-transfer-check-"));
 const port = 18787;
 const base = `http://127.0.0.1:${port}`;
-const bytes = 2 * 1024 ** 3 + 17;
+const bytes = (process.argv.includes("--ten-gib") ? 10 : 2) * 1024 ** 3 + 17;
+const direct=process.argv.includes("--direct");
 const privateMode = process.argv.includes("--private");
+const hostTarget = process.argv.includes("--host-device");
 const metadata = {
+  direct,
   senderId: randomUUID(),
   preferredChunkSize: 8 * 1024 ** 2,
   files: [{ name: "test.bin", relativePath: "nested/test.bin", size: bytes }],
@@ -24,6 +27,7 @@ let host;
 let token;
 let admin;
 let sessionKey;
+let hostInstance;
 
 async function request(path, options) {
   const headers = new Headers(options?.headers);
@@ -57,6 +61,7 @@ async function start(senderId = metadata.senderId) {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ approval: false }),
       });
       token = await pair(senderId);
+      if(direct){await negotiate(true);await negotiate(false);}
       return;
     } catch {}
     await new Promise((resolve) => setTimeout(resolve, 100));
@@ -64,8 +69,28 @@ async function start(senderId = metadata.senderId) {
   throw new Error("Test host did not start.");
 }
 
+async function negotiate(isHost){
+  const {privateSocketProof,privateSocketProtocol,createPrivateSocketCodec}=await import("../packages/shared/private-socket.mjs");
+  const url=base.replace("http:","ws:")+"/events";
+  const proof=!isHost && privateMode?privateSocketProof(sessionKey,url):null;
+  const codec=proof?createPrivateSocketCodec(sessionKey,proof,false):null;
+  const socket=new WebSocket(url,isHost?["nearshare.host.v1",admin]:proof?[privateSocketProtocol,token,proof]:["nearshare.v1",token]);
+  socket.binaryType="arraybuffer";
+  const ready=new Promise(resolve=>{
+    socket.onmessage=e=>{
+      const m=codec?codec.decode(new Uint8Array(e.data)):JSON.parse(e.data);
+      if(m.type==="direct-ready")resolve();
+    };
+  });
+  await once(socket,"open");
+  const msg={type:"direct-ready",version:1};
+  socket.send(codec?codec.encode(msg):JSON.stringify(msg));
+  await Promise.race([ready,new Promise((_,reject)=>setTimeout(()=>reject(Error("No direct capability")),5000))]);
+}
+
 async function pair(deviceId) {
-  const { code } = await (await fetch(base + "/api/admin/state", { headers: { Authorization: `Bearer ${admin}` } })).json();
+  const { code, instance } = await (await fetch(base + "/api/admin/state", { headers: { Authorization: `Bearer ${admin}` } })).json();
+  hostInstance = instance;
   if (privateMode) {
     const post = async (path, body) => {
       const response = await fetch(base + path, {
@@ -102,14 +127,16 @@ async function stop() {
 
 async function session(body) {
   return (await request("/api/upload/session/start", {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(hostTarget ? { ...body, targetId: hostInstance } : body),
   })).json();
 }
 
 console.log("Isolated test inbox:", inbox);
 try {
   await start();
-  const { uploadId, chunkSize, files } = await session(metadata);
+  const { uploadId, chunkSize, files, direct:negotiated } = await session(metadata);
+  assert.equal(Boolean(negotiated),direct);
   assert.equal(chunkSize, metadata.preferredChunkSize);
   const endpoint = `/api/upload/session/${uploadId}`;
   const expected = createHash("sha256");
@@ -124,14 +151,17 @@ try {
   }
 
   await Promise.all([put(0), put(1), put(2), put(3), put(0)]);
+  const originalHostInstance = hostInstance;
   await stop();
   await start();
+  assert.notEqual(hostInstance, originalHostInstance);
   const resumed = await session({ ...metadata, preferredChunkSize: 2 * 1024 ** 2, resumeUploadId: uploadId });
   assert.equal(resumed.resumed, true);
   assert.equal(resumed.chunkSize, chunkSize);
   assert.deepEqual(resumed.files[0].uploadedChunks, [0, 1, 2, 3]);
   const otherSender = randomUUID();
   token = await pair(otherSender);
+  if(direct)await negotiate(false);
   const recovered = await session({ ...metadata, senderId: otherSender, resumeUploadId: uploadId, recover: true });
   assert.equal(recovered.uploadId, uploadId);
   assert.deepEqual(recovered.files[0].uploadedChunks, [0, 1, 2, 3]);
@@ -147,12 +177,16 @@ try {
   })).json();
   assert.equal(upload.files[0].sha256, digest);
   assert.equal(upload.verified, true);
+  assert.equal(Boolean(upload.direct),direct);
+  assert.equal(upload.targetRole, "host");
+  if (hostTarget) assert.equal(upload.targetId, hostInstance);
 
   // A fresh host must restore history and stream the completed file from disk.
   await stop();
   await start(otherSender);
   const { uploads } = await (await request("/api/history")).json();
   assert.equal(uploads.find((entry) => entry.uploadId === uploadId)?.verified, true);
+  assert.equal(uploads.find((entry) => entry.uploadId === uploadId)?.targetRole, "host");
   const fetchDownload = () => privateMode
     ? request("/api/client/private-download", {
       method: "POST", headers: { "Content-Type": "application/json" },
@@ -185,7 +219,7 @@ try {
       interrupted.releaseLock();
     }
   }
-  console.log(`PASS: ${privateMode ? "Private HTTP, " : ""}resumed after restart, assembled, restored history, downloaded and verified ${size} bytes`);
+  console.log(`PASS: ${privateMode ? "Private HTTP, " : ""}${hostTarget ? "explicit host recipient, " : ""}resumed after restart, assembled, restored history, downloaded and verified ${size} bytes`);
 } finally {
   await stop();
   const resolved = await realpath(inbox);

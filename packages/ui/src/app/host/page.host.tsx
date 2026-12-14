@@ -3,6 +3,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { Action } from "@/components/ns/action";
 import { Panel } from "@/components/ns/panel";
+import { TransfersPanel } from "@/features/transfers/transfers-panel";
+import { FileInbox } from "@/features/transfers/inbox";
+import { Startup } from "@/features/shell/app-frame";
 import { Radio } from "lucide-react";
 import { AppearanceButton } from "@/features/shell/appearance";
 import { Workspace } from "@/features/shell/workspace";
@@ -33,15 +36,25 @@ export default function HostPage() {
   const [now, setNow] = useState(0);
 
   useEffect(() => {
-    const fromLauncher = new URLSearchParams(location.hash.slice(1)).get("admin");
-    if (fromLauncher) history.replaceState(null, "", location.pathname);
-    try {
-      if (fromLauncher) sessionStorage.setItem("nearshare:admin", fromLauncher);
-      setToken(fromLauncher || sessionStorage.getItem("nearshare:admin") || "");
-    } catch {
-      if (fromLauncher) setToken(fromLauncher);
-    }
+    const applyLauncher = (initial: boolean) => {
+      const fromLauncher = new URLSearchParams(location.hash.slice(1)).get("admin");
+      if (!initial && !fromLauncher) return;
+      if (fromLauncher) {
+        history.replaceState(null, "", location.pathname);
+        setError("");
+        setHost(undefined);
+        setToken(fromLauncher);
+      }
+      try {
+        if (fromLauncher) sessionStorage.setItem("nearshare:admin", fromLauncher);
+        else setToken(sessionStorage.getItem("nearshare:admin") || "");
+      } catch {}
+    };
+    applyLauncher(true);
     setNow(Date.now());
+    const onHashChange = () => applyLauncher(false);
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
   }, []);
 
   const request = useCallback(async (path: string, init: RequestInit = {}) => {
@@ -54,24 +67,25 @@ export default function HostPage() {
     return data;
   }, [token]);
 
-  const refresh = useCallback(async () => {
-    const [state, history] = await Promise.all([request("/api/admin/state"), request("/api/history")]);
+  const refresh = useCallback(async (signal?: AbortSignal) => {
+    const [state, history] = await Promise.all([request("/api/admin/state", { signal }), request("/api/history", { signal })]);
+    if (signal?.aborted) return;
     setNow(Date.now());
     setHost(state);
-    setUploads(history.uploads);
+    setUploads(previous=>JSON.stringify(previous)===JSON.stringify(history.uploads)?previous:history.uploads);
   }, [request]);
 
   useEffect(() => {
     if (!token) return;
-    let cancelled = false;
+    const controller = new AbortController();
     const update = () => {
-      if (!cancelled) void refresh().catch((issue) => {
-        if (!cancelled) { setHost(undefined); setError(issue.message); }
+      if (!controller.signal.aborted) void refresh(controller.signal).catch((issue) => {
+        if (!controller.signal.aborted) { setHost(undefined); setError(issue.message); }
       });
     };
     update();
     const timer = setInterval(update, 1500);
-    return () => { cancelled = true; clearInterval(timer); };
+    return () => { controller.abort(); clearInterval(timer); };
   }, [refresh, token]);
 
   const code = host?.code;
@@ -91,6 +105,7 @@ export default function HostPage() {
     } catch (issue) { setError(issue instanceof Error ? issue.message : "Host action failed."); }
   };
 
+  if (!host && token && !error) return <Startup />;
   if (!host) return <main className="ambient-field grid min-h-dvh place-items-center p-6">
     <div className="fixed right-4 top-4"><AppearanceButton /></div>
     <Panel title="NearShare host" hint="Open the dashboard from the local host launcher.">
@@ -169,20 +184,9 @@ export default function HostPage() {
       </details>
     </div>;
   const inbox = <div className="space-y-4">
-      <Panel title="Inbox" hint={host.inbox}>
-        {uploads.length === 0 ? <p className="text-sm">No completed transfers.</p> :
-          <ul className="space-y-2">{uploads.map((transfer) => <li key={transfer.uploadId} className="text-sm">
-            <strong>{transfer.senderName}</strong>
-            {transfer.files.map((file) => <Action key={file.relativePath} size="sm" className="max-w-full truncate" onClick={async () => {
-              try {
-                const { path } = await request("/api/download-ticket", {
-                  method: "POST", body: JSON.stringify({ uploadId: transfer.uploadId, relativePath: file.relativePath }),
-                });
-                location.assign(path);
-              } catch (issue) { setError(issue instanceof Error ? issue.message : "Download unavailable."); }
-            }}>{file.originalName}</Action>)}
-          </li>)}</ul>}
-      </Panel>
+      <FileInbox uploads={uploads} refresh={refresh} />
+      <p className="break-all text-xs text-muted-foreground">{host.inbox}</p>
+      <TransfersPanel />
       <Panel title="Incoming transfers">
         {host.transfers.length === 0 ? <p className="text-sm">No uploads in progress.</p> :
           <ul className="space-y-2">{host.transfers.map((transfer) => <li key={transfer.id} className="text-sm">

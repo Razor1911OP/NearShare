@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.3.0 · 2026-12-14
+
+- Added NearShare Direct negotiation over paired sockets, concurrent sends and receives, bounded positional writes, per-file SHA-256, recipient confirmation and automatic native inbox saving. Standard transfers remain available in browsers.
+- Added Explorer-style Windows and touch-friendly Android inboxes with folders, search, selection, filtering, previews and local file actions. Host changes update the manifest and preserve removed bytes in a per-transfer trash directory.
+- Integrated section tabs into the Windows title bar. Added motion-aware startup and loading states, sliding accent pills, system theme selection and persisted desktop display preferences.
+- Added host and receiver free-space checks, native chunk sizing based on recent throughput, and isolated Direct benchmarks and regression tests.
+
+
+- Improved Windows and Android client credential persistence across forced exit. Android excludes pairing credentials from backups and disables Capacitor bridge logging.
+- Kept the saved client session when a newer window takes over the connection. Revoking the client still closes the active connection and clears its saved credential.
+- Prevented a delayed reconnect response from interrupting a new pairing after the client forgets a host.
+- Returned Private clients to Join with a fresh-code prompt when a restarted host could no longer confirm their saved session.
+- Restored the saved session into memory without writing it back into the credential store during startup.
+- Saved the Host’s Private mode and approval choices per inbox so a restart preserves the selected pairing policy.
+- Fixed packaged Windows Host startup by removing a runtime TypeScript import from the embedded server.
+- Kept restored History newest-first and allowed legacy default-inbox uploads to resume when a client explicitly selects the current Host.
+- Checked recorded chunks against their files during startup so resume retries missing or truncated chunks.
+- Kept a stable client identity across Windows launcher restarts and fresh pairing so local History can recognize earlier transfers.
+- Restored upload retry from History when the Host dashboard restarts or when a client explicitly selected the Host as its destination.
+- Fixed Android QR image decoding with the bundled decoder. The Android relay can also use a directly attached hotspot when Android exposes it as a local network.
+
 ## 0.2.0 preview
 
 - Added the Windows opening screen with explicit Join and Host choices, remembered roles, and a confirmation when ending an active session.

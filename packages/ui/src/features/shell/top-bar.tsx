@@ -32,7 +32,7 @@ export function TopBar() {
         : "Connecting to host…";
 
   return (
-    <header className="sticky top-0 z-40 -mx-4 mb-6 px-4 pt-4 sm:-mx-6 sm:px-6">
+    <header className="ns-top sticky top-0 z-40 -mx-3 mb-6 px-4 pt-4 sm:-mx-6 sm:px-6">
       <div className="surface-float grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-3xl px-4 py-3">
         <div className="flex min-w-0 items-center gap-3">
           <motion.span
@@ -54,7 +54,7 @@ export function TopBar() {
                 )}
               />
             </h1>
-            <p className="truncate text-[0.7rem] text-muted-foreground">{subtitle}</p>
+            <p key={status} role="status" className="ns-status-text truncate text-[0.7rem] text-muted-foreground">{subtitle}</p>
           </div>
         </div>
 

@@ -1,4 +1,7 @@
+import { registerInbox } from "./inbox.mjs";
+import { installDirect, stagingPath, writeRange, verifyStaged, restoreStaging } from "./direct.mjs";
 import { safePath } from "@nearshare/shared/paths";
+import { socketReplacedCode, socketReplacedReason } from "@nearshare/shared/socket";
 import { bearer, createPairing, socketToken } from "./pairing.mjs";
 import { createPrivatePairing } from "./private-pairing.mjs";
 import { authenticatePrivateHttp, consumePrivateProof, registerPrivateHttp } from "./private-http.mjs";
@@ -33,6 +36,7 @@ const DEVICE_HOST = String(process.env.DEVICE_HOST || "").trim();
 const PROJECT_ROOT = path.resolve(__dirname, "../..");
 const DIST_DIR = path.resolve(process.env.NEARSHARE_UI_DIR || path.join(PROJECT_ROOT, "packages/ui/out"));
 const INBOX_DIR = path.resolve(process.env.NEARSHARE_INBOX || path.join(PROJECT_ROOT, "shared-inbox"));
+const HOST_PREFERENCES = path.join(INBOX_DIR, ".nearshare-host-preferences.json");
 const MAX_FILE_BYTES = Number.parseInt(
   process.env.MAX_FILE_SIZE_BYTES || String(2 * 1024 * 1024 * 1024),
   10,
@@ -41,12 +45,40 @@ const MAX_FILE_BYTES = Number.parseInt(
 const serverDeviceId = crypto.randomUUID();
 const serverDeviceName =
   process.env.DEVICE_NAME || os.hostname() || "NearShare Host";
-const privatePairing = process.env.NEARSHARE_REQUIRE_PRIVATE === "1" ||
+const preferences = await readHostPreferences();
+const privatePairing = preferences.privatePairing || process.env.NEARSHARE_REQUIRE_PRIVATE === "1" ||
   (process.env.NODE_ENV === "test" && process.env.NEARSHARE_TEST_PRIVATE_PAIRING === "1")
   ? await createPrivatePairing()
   : null;
-const pairing = createPairing(serverDeviceId, (entry) => fastify.log.info(entry, "Pairing audit"), privatePairing);
+const pairing = createPairing(serverDeviceId, (entry) => fastify.log.info(entry, "Pairing audit"), {
+  initialApproval: preferences.approval, initialPrivatePairing: privatePairing,
+});
 let latestClipboard = null;
+
+async function readHostPreferences() {
+  try {
+    const saved = JSON.parse(await fs.promises.readFile(HOST_PREFERENCES, "utf8"));
+    if (typeof saved?.approval !== "boolean" || typeof saved.privatePairing !== "boolean") {
+      throw new Error("Host preferences must contain boolean approval and Private mode settings.");
+    }
+    return saved;
+  } catch (error) {
+    if (error.code === "ENOENT") return { approval: true, privatePairing: false };
+    throw new Error(`Could not read NearShare host preferences from ${HOST_PREFERENCES}.`, { cause: error });
+  }
+}
+
+function writeHostPreferences(preferences) {
+  const temporary = `${HOST_PREFERENCES}.${crypto.randomUUID()}.tmp`;
+  try {
+    // Commit this small admin-only update before the next pairing request can run.
+    fs.writeFileSync(temporary, JSON.stringify(preferences) + "\n", { flag: "wx", mode: 0o600, flush: true });
+    fs.renameSync(temporary, HOST_PREFERENCES);
+  } catch (error) {
+    try { fs.rmSync(temporary, { force: true }); } catch {}
+    throw error;
+  }
+}
 
 // ── Fastify instance ──────────────────────────────────────────────────────────
 const fastify = Fastify({
@@ -117,6 +149,7 @@ const clientApiScopes = new Map([
   ["GET /api/history", "receive"],
   ["POST /api/download-ticket", "receive"],
   ["GET /api/download/:uploadId/:filePath", "receive"],
+  ["POST /api/direct/read", "receive"],
   ["POST /api/client/private-download", "receive"],
 ]);
 const permitsScope = (session, scope) => session?.role === "client" && (scope === null || session.scopes.includes(scope));
@@ -353,12 +386,16 @@ fastify.post("/api/admin/settings", async (request, reply) => {
       (privateMode !== undefined && typeof privateMode !== "boolean")) {
     return reply.code(400).send({ ok: false, error: "Supply a valid host setting." });
   }
-  if (privateMode !== undefined && pairing.state().privatePairing !== privateMode &&
-      !pairing.setPrivate(privateMode ? await createPrivatePairing() : null)) {
-    return reply.code(409).send({ ok: false, error: "Remove connected devices and resolve pending requests before changing Private mode." });
+  try {
+    const exchange = privateMode === undefined ? undefined : privateMode ? await createPrivatePairing() : null;
+    if (!pairing.configure({ approval, exchange }, writeHostPreferences)) {
+      return reply.code(409).send({ ok: false, error: "Remove connected devices and resolve pending requests before changing Private mode." });
+    }
+    return { ok: true };
+  } catch (err) {
+    request.log.error({ err }, "Could not save host preferences");
+    return reply.code(500).send({ ok: false, error: "Could not save host settings. Check that NearShare can write to the inbox." });
   }
-  if (approval !== undefined) pairing.approval(approval);
-  return { ok: true };
 });
 fastify.post("/api/admin/pending/:id", async (request, reply) => {
   if (typeof request.body?.allow !== "boolean") return reply.code(400).send({ ok: false, error: "Supply an approval decision." });
@@ -397,20 +434,27 @@ fastify.post("/api/clipboard", async (request) => {
 
 fastify.get("/api/clipboard/latest", async () => ({ item: latestClipboard }));
 
+registerInbox(fastify,INBOX_DIR,uploadHistory);
+const directTransfer = installDirect({fastify,sockets,sessions:resumableSessions,history:uploadHistory,hostId:serverDeviceId,send,inbox:INBOX_DIR});
+
 // Resumable upload: create or resume a chunk session
 fastify.post("/api/upload/session/start", async (request, reply) => {
   const body = request.body || {};
-  const senderId = request.clientSession?.device.id ?? cleanId(body.senderId);
-  const senderName = request.clientSession?.device.name ?? cleanName(body.senderName);
+  const sender = request.hostAdmin ? localHostDevice : request.clientSession?.device;
+  const senderId = sender.id;
+  const senderName = sender.name;
+  const senderRole = request.hostAdmin ? "host" : "client";
   const targetId = cleanId(body.targetId);
+  const targetRole = !targetId || targetId === serverDeviceId ? "host" : "client";
+  const direct = body.direct === true && directTransfer.negotiate(senderId,targetRole==="host"?serverDeviceId:targetId);
   const gestureMode = Boolean(body.gestureMode);
   const note = String(body.note || "").slice(0, 500);
   const incomingFiles = Array.isArray(body.files) ? body.files : [];
   const resumeUploadId = cleanId(body.resumeUploadId);
   const recovery = body.recover === true;
 
-  if (recovery && (!resumeUploadId || !request.clientSession)) {
-    return reply.code(403).send({ ok: false, error: "Pair with this host before using a resume ID." });
+  if (recovery && !resumeUploadId) {
+    return reply.code(400).send({ ok: false, error: "Enter an upload resume ID." });
   }
 
   if (!incomingFiles.length) {
@@ -445,8 +489,9 @@ fastify.post("/api/upload/session/start", async (request, reply) => {
   const uniquePaths = new Set(paths);
   if (uniquePaths.size !== paths.length || paths.some((file) => {
     const parents = file.split("/");
+    if(parents.some(p=>/[. ]$/.test(p)||/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(p)))return true;
     const first = parents[0];
-    if ([".session.json", ".chunks", ".session.json.tmp"].includes(first)) return true;
+    if ([".session.json", ".chunks", ".session.json.tmp", ".nearshare-trash"].includes(first)) return true;
     while (parents.length > 1) {
       parents.pop();
       if (uniquePaths.has(parents.join("/"))) return true;
@@ -462,9 +507,13 @@ fastify.post("/api/upload/session/start", async (request, reply) => {
   // Try resuming an existing session when resumeUploadId is provided
   if (resumeUploadId && resumableSessions.has(resumeUploadId)) {
     const existing = resumableSessions.get(resumeUploadId);
+    const currentSender = existing.senderId === senderId && (existing.senderRole == null || existing.senderRole === senderRole);
+    const recoverableSender = recovery && (existing.senderRole == null || existing.senderRole === senderRole);
+    const existingTargetsHost = existing.targetRole === "host" || (existing.targetRole == null && !existing.targetId);
+    const sameTarget = existing.targetId === targetId || (existingTargetsHost && targetRole === "host");
     const matches =
       existing.status === "active" &&
-      (existing.senderId === senderId || recovery) && existing.targetId === targetId &&
+      (currentSender || recoverableSender) && sameTarget &&
       existing.files.length === files.length &&
       existing.files.every((f, i) => f.signature === files[i].signature);
 
@@ -472,12 +521,18 @@ fastify.post("/api/upload/session/start", async (request, reply) => {
       if (recovery) {
         existing.senderId = senderId;
         existing.senderName = senderName;
+        existing.senderRole = senderRole;
       }
+      existing.targetId = targetId;
+      existing.targetRole = targetRole;
       existing.updatedAt = new Date().toISOString();
+      existing.received = existing.files.reduce((sum,file)=>sum+[...file.uploadedChunks].reduce((bytes,c)=>bytes+expectedChunkBytes(file,existing.chunkSize,c),0),0);
       await persistSession(existing);
+      if(direct)directTransfer.notify(existing,true);
       return {
         ok: true,
         resumed: true,
+        direct: Boolean(existing.direct && direct),
         uploadId: existing.uploadId,
         chunkSize: existing.chunkSize,
         files: existing.files.map((f, i) => ({
@@ -494,6 +549,10 @@ fastify.post("/api/upload/session/start", async (request, reply) => {
     return reply.code(409).send({ ok: false, error: "Resume ID doesn't match the selected files or destination." });
   }
 
+  const space=await fs.promises.statfs(INBOX_DIR).catch(()=>null);
+  if(space && space.blocks>0 && totalBytes*(direct?1:2)>space.bavail*space.bsize){
+    return reply.code(507).send({error:"Not enough free storage in the host inbox."});
+  }
   const uploadId = crypto.randomUUID();
   const now = new Date();
   const folderName = `${formatDateForFolder(now)}-${uploadId.slice(0, 8)}`;
@@ -507,12 +566,15 @@ fastify.post("/api/upload/session/start", async (request, reply) => {
 
   const session = {
     uploadId,
+    direct, encrypted: Boolean(request.privateHttp || pairing.requiresPrivate()),
     folderName,
     uploadRoot,
     chunksRoot,
     senderId,
     senderName,
+    senderRole,
     targetId,
+    targetRole,
     gestureMode,
     note,
     chunkSize,
@@ -524,8 +586,10 @@ fastify.post("/api/upload/session/start", async (request, reply) => {
 
   resumableSessions.set(uploadId, session);
   await persistSession(session);
+  directTransfer.notify(session,true);
 
   return {
+    direct,
     ok: true,
     resumed: false,
     uploadId,
@@ -541,6 +605,9 @@ fastify.post("/api/upload/session/start", async (request, reply) => {
 });
 
 // Resumable upload: session status
+const isUploadSender = (upload, id) => Boolean(id) && upload.senderRole !== "host" && upload.senderId === id;
+const canManageUpload = (request, upload) => request.hostAdmin || isUploadSender(upload, request.clientSession?.device.id);
+
 fastify.get("/api/upload/session/:uploadId", async (request, reply) => {
   const uploadId = cleanId(request.params.uploadId);
   if (!uploadId || !resumableSessions.has(uploadId)) {
@@ -549,8 +616,8 @@ fastify.get("/api/upload/session/:uploadId", async (request, reply) => {
   }
 
   const session = resumableSessions.get(uploadId);
-  if (request.clientSession && session.senderId !== request.clientSession.device.id) {
-    return reply.code(403).send({ ok: false, error: "This upload belongs to another client." });
+  if (!canManageUpload(request, session)) {
+    return reply.code(403).send({ ok: false, error: "This upload belongs to another device." });
   }
   return {
     ok: true,
@@ -570,6 +637,10 @@ fastify.get("/api/upload/session/:uploadId", async (request, reply) => {
 
 const chunkWrites = new Map();
 
+function expectedChunkBytes(file, chunkSize, index) {
+  return Math.min(chunkSize, file.bytes - index * chunkSize);
+}
+
 // Resumable upload: receive one chunk
 fastify.put("/api/upload/session/:uploadId/chunk", async (request, reply) => {
   const uploadId = cleanId(request.params.uploadId);
@@ -582,8 +653,8 @@ fastify.put("/api/upload/session/:uploadId/chunk", async (request, reply) => {
   }
 
   const session = resumableSessions.get(uploadId);
-  if (request.clientSession && session.senderId !== request.clientSession.device.id) {
-    return reply.code(403).send({ ok: false, error: "This upload belongs to another client." });
+  if (!canManageUpload(request, session)) {
+    return reply.code(403).send({ ok: false, error: "This upload belongs to another device." });
   }
   if (session.status !== "active") {
     reply.code(409);
@@ -601,7 +672,7 @@ fastify.put("/api/upload/session/:uploadId/chunk", async (request, reply) => {
   }
 
   const fileChunkDir = path.join(session.chunksRoot, `f-${fileIndex}`);
-  await fs.promises.mkdir(fileChunkDir, { recursive: true });
+  if (!session.direct) await fs.promises.mkdir(fileChunkDir, { recursive: true });
   const partPath = path.join(fileChunkDir, `c-${chunkIndex}.part`);
   assertInside(session.uploadRoot, partPath);
 
@@ -614,18 +685,23 @@ fastify.put("/api/upload/session/:uploadId/chunk", async (request, reply) => {
       reply.code(415);
       return { ok: false, error: "Chunk body must be binary." };
     }
-    const expectedBytes = Math.min(session.chunkSize, fileMeta.bytes - chunkIndex * session.chunkSize);
+    const expectedBytes = expectedChunkBytes(fileMeta, session.chunkSize, chunkIndex);
     if (body.length !== expectedBytes) {
       return reply.code(400).send({ ok: false, error: "Invalid chunk length." });
     }
     const write = (async () => {
-      const tempPath = partPath + ".tmp";
-      await fs.promises.writeFile(tempPath, body);
-      await fs.promises.rename(tempPath, partPath);
+      if(session.direct) await writeRange(session,fileIndex,chunkIndex*session.chunkSize,body);
+      else {
+        const tempPath = partPath + ".tmp";
+        await fs.promises.writeFile(tempPath, body);
+        await fs.promises.rename(tempPath, partPath);
+      }
       fileMeta.uploadedChunks.add(chunkIndex);
       session.updatedAt = new Date().toISOString();
       try {
         await persistSession(session);
+        session.received=(session.received??0)+body.length;
+        directTransfer.notify(session);
       } catch (error) {
         fileMeta.uploadedChunks.delete(chunkIndex);
         throw error;
@@ -655,15 +731,15 @@ const finalizing = new Set();
 fastify.post("/api/upload/session/:uploadId/complete", async (request, reply) => {
   const uploadId = cleanId(request.params.uploadId);
   const completed = uploadHistory.find((item) => item.uploadId === uploadId);
-  if (completed && belongsToDevice(completed, request.clientSession?.device.id)) return { ok: true, upload: completed };
+  if (completed && canManageUpload(request, completed)) return { ok: true, upload: completed };
   if (!uploadId || !resumableSessions.has(uploadId)) {
     reply.code(404);
     return { ok: false, error: "Upload session not found." };
   }
 
   const session = resumableSessions.get(uploadId);
-  if (request.clientSession && session.senderId !== request.clientSession.device.id) {
-    return reply.code(403).send({ ok: false, error: "This upload belongs to another client." });
+  if (!canManageUpload(request, session)) {
+    return reply.code(403).send({ ok: false, error: "This upload belongs to another device." });
   }
   if (session.status !== "active") {
     reply.code(409);
@@ -671,6 +747,7 @@ fastify.post("/api/upload/session/:uploadId/complete", async (request, reply) =>
   }
 
   const expectedDigests = request.body?.sha256s;
+  if (session.direct && !expectedDigests) return reply.code(400).send({error:"Direct transfers require SHA-256."});
   if (expectedDigests !== undefined && (!Array.isArray(expectedDigests) ||
       expectedDigests.length !== session.files.length ||
       expectedDigests.some((digest) => typeof digest !== "string" || !/^[a-f0-9]{64}$/.test(digest)))) {
@@ -710,6 +787,9 @@ fastify.post("/api/upload/session/:uploadId/complete", async (request, reply) =>
       assertInside(session.uploadRoot, dest);
       await fs.promises.mkdir(path.dirname(dest), { recursive: true });
 
+      let fileSha256;
+      if(session.direct)fileSha256=await verifyStaged(session,i);
+      else {
       const fd = await fs.promises.open(dest, "w");
       const hash = crypto.createHash("sha256");
       try {
@@ -718,7 +798,7 @@ fastify.post("/api/upload/session/:uploadId/complete", async (request, reply) =>
           assertInside(session.uploadRoot, partPath);
           const data = await fs.promises.readFile(partPath);
           hash.update(data);
-          await fd.write(data);
+          await fd.writeFile(data);
         }
       } finally {
         await fd.close();
@@ -726,7 +806,8 @@ fastify.post("/api/upload/session/:uploadId/complete", async (request, reply) =>
 
       const stat = await fs.promises.stat(dest);
       if (stat.size !== f.bytes) throw new Error("Assembled file length did not match session.");
-      const fileSha256 = hash.digest("hex");
+      fileSha256 = hash.digest("hex");
+      }
       if (expectedDigests && expectedDigests[i] !== fileSha256) {
         f.uploadedChunks.clear();
         await persistSession(session);
@@ -734,16 +815,21 @@ fastify.post("/api/upload/session/:uploadId/complete", async (request, reply) =>
       }
       f.fileSha256 = fileSha256;
 
-      totalBytes += stat.size;
+      totalBytes += f.bytes;
       savedFiles.push({
         originalName: f.originalName,
         relativePath: path.relative(session.uploadRoot, dest).replaceAll(path.sep, "/"),
-        bytes: stat.size,
+        bytes: f.bytes,
         mimeType: f.mimeType || "application/octet-stream",
         sha256: fileSha256,
       });
     }
 
+    if(session.direct){
+      for(const [i,file] of session.files.entries()){
+        await fs.promises.rename(stagingPath(session,i),path.join(session.uploadRoot,file.relativePath));
+      }
+    }
     const sender = session.senderId ? pairedDevices.get(session.senderId) : null;
     if (sender) {
       sender.lastSeenAt = new Date().toISOString();
@@ -754,7 +840,9 @@ fastify.post("/api/upload/session/:uploadId/complete", async (request, reply) =>
       uploadId: session.uploadId,
       senderId: session.senderId,
       senderName: cleanName(session.senderName),
+      senderRole: session.senderRole,
       targetId: session.targetId,
+      targetRole: session.targetRole,
       gestureMode: Boolean(session.gestureMode),
       note: String(session.note || "").slice(0, 500),
       files: savedFiles,
@@ -763,8 +851,9 @@ fastify.post("/api/upload/session/:uploadId/complete", async (request, reply) =>
       folder: session.folderName,
       startedAt: session.createdAt,
       receivedAt: new Date().toISOString(),
-      mode: request.privateHttp ? "Private" : "Turbo",
-      method: "chunk-stream",
+      mode: request.privateHttp || session.encrypted ? "Private" : "Turbo",
+      direct: session.direct, chunkSize:session.chunkSize,
+      method: session.direct ? "direct-v1" : "chunk-stream",
       resumeEnabled: true,
       verified: Boolean(expectedDigests),
     };
@@ -790,6 +879,9 @@ fastify.post("/api/upload/session/:uploadId/complete", async (request, reply) =>
     deliverUpload(record);
     return { ok: true, upload: record };
   } catch (err) {
+    if(session.direct && session.status==="active"){
+      for(const i of session.files.keys()) await restoreStaging(session,i);
+    }
     fastify.log.error({ err, uploadId }, "Session finalize failed");
     reply.code(500);
     return { ok: false, error: err.message || "Failed to finalize upload." };
@@ -896,7 +988,8 @@ fastify.post("/api/upload", async (request, reply) => {
   }
 });
 
-const belongsToDevice = (upload, id) => !id || upload.senderId === id || upload.targetId === id;
+const belongsToDevice = (upload, id) => !id || isUploadSender(upload, id) ||
+  (upload.targetRole !== "host" && upload.targetId === id);
 
 fastify.get("/api/history", async (request) => ({
   uploads: uploadHistory.filter((upload) => belongsToDevice(upload, request.clientSession?.device.id)).slice(-200).reverse(),
@@ -987,6 +1080,7 @@ const localHostDevice = {
   address: "127.0.0.1", userAgent: "NearShare host", pairedAt: serverStartedAt, lastSeenAt: serverStartedAt,
 };
 const clientMessageScopes = new Map([
+  ["direct-ready", "receive"],
   ["ping", null],
   ["devices-request", null],
   ["gesture", "send"],
@@ -1045,7 +1139,7 @@ wss.on("connection", (socket, request) => {
     return;
   }
   const device = localHost ? localHostDevice : upsertDevice(session.device);
-  sockets.get(device.id)?.close(1008, "A newer connection signed in");
+  sockets.get(device.id)?.close(socketReplacedCode, socketReplacedReason);
   const expiryTimer = localHost ? undefined : setTimeout(() => socket.close(1008, "Client session expired"), Math.max(1, session.expiresAt - Date.now()));
   expiryTimer?.unref();
   sockets.set(device.id, socket);
@@ -1106,6 +1200,9 @@ function handleWsMessage(socket, sender, msg) {
   if (!msg || typeof msg !== "object") return;
 
   switch (msg.type) {
+    case "direct-ready":
+      directTransfer.ready(socket,sender,msg);
+      break;
     case "ping":
       send(socket, { type: "pong", at: new Date().toISOString() });
       break;
@@ -1450,7 +1547,10 @@ async function persistSession(session) {
     folderName: session.folderName,
     senderId: session.senderId,
     senderName: session.senderName,
+    senderRole: session.senderRole,
     targetId: session.targetId,
+    targetRole: session.targetRole,
+    direct:session.direct, encrypted:session.encrypted,
     gestureMode: session.gestureMode,
     note: session.note,
     chunkSize: session.chunkSize,
@@ -1729,7 +1829,10 @@ async function restoreResumableSessionsFromDisk() {
         chunksRoot: path.join(uploadRoot, ".chunks"),
         senderId: cleanId(parsed.senderId),
         senderName: cleanName(parsed.senderName),
+        senderRole: parsed.senderRole,
         targetId: cleanId(parsed.targetId),
+        targetRole: parsed.targetRole,
+        direct:parsed.direct===true, encrypted:parsed.encrypted===true,
         gestureMode: Boolean(parsed.gestureMode),
         note: String(parsed.note || "").slice(0, 500),
         chunkSize: clampInt(parsed.chunkSize, 64 * 1024, 8 * 1024 * 1024),
@@ -1740,6 +1843,16 @@ async function restoreResumableSessionsFromDisk() {
       };
 
       if (session.uploadId && files.length > 0) {
+        for (const [fileIndex, file] of files.entries()) {
+          if(session.direct){await restoreStaging(session,fileIndex); continue;}
+          for (const chunkIndex of file.uploadedChunks) {
+            const partPath = path.join(session.chunksRoot, `f-${fileIndex}`, `c-${chunkIndex}.part`);
+            const part = chunkIndex < file.totalChunks ? await fs.promises.lstat(partPath).catch(() => null) : null;
+            if (!part?.isFile() || part.size !== expectedChunkBytes(file, session.chunkSize, chunkIndex)) {
+              file.uploadedChunks.delete(chunkIndex);
+            }
+          }
+        }
         resumableSessions.set(session.uploadId, session);
       }
     } catch (err) {
@@ -1797,7 +1910,10 @@ async function restoreUploadHistoryFromDisk() {
         uploadId: cleanId(parsed.uploadId),
         senderId: cleanId(parsed.senderId),
         senderName: cleanName(parsed.senderName),
+        senderRole: parsed.senderRole,
         targetId: cleanId(parsed.targetId),
+        targetRole: parsed.targetRole,
+        direct:parsed.direct===true, encrypted:parsed.encrypted===true,
         gestureMode: Boolean(parsed.gestureMode),
         note: String(parsed.note || "").slice(0, 500),
         files: verified,
@@ -1807,7 +1923,7 @@ async function restoreUploadHistoryFromDisk() {
         startedAt: parsed.createdAt,
         receivedAt: parsed.updatedAt || parsed.createdAt || new Date().toISOString(),
         mode: parsed.mode,
-        method: "chunk-stream",
+        method: parsed.direct ? "direct-v1" : "chunk-stream", chunkSize:parsed.chunkSize,
         resumeEnabled: true,
         verified: parsed.verified === true && verified.length === parsed.files.length,
         restored: true,
@@ -1817,8 +1933,8 @@ async function restoreUploadHistoryFromDisk() {
     }
   }
 
-  restored.sort((a, b) => new Date(b.receivedAt) - new Date(a.receivedAt));
-  uploadHistory.push(...restored.slice(0, 1000));
+  restored.sort((a, b) => new Date(a.receivedAt) - new Date(b.receivedAt));
+  uploadHistory.push(...restored.slice(-1000));
   if (uploadHistory.length > 1000) uploadHistory.splice(0, uploadHistory.length - 1000);
   if (restored.length > 0) {
     fastify.log.info(`Restored ${restored.length} completed transfer record(s) from disk`);

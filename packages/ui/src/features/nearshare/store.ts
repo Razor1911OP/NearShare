@@ -18,11 +18,13 @@ interface NearShareState {
   error: string | null;
   serverLabel: string;
   hostName: string;
+  hostId: string;
   selfId: string;
   selfName: string;
   latencyMs: number;
 
   devices: Device[];
+  uploads: HostUpload[];
   transfers: Transfer[];
   notes: Note[];
   clips: ClipItem[];
@@ -44,6 +46,7 @@ interface NearShareState {
     selfId: string;
     selfName: string;
     hostName?: string;
+    hostId?: string;
     serverLabel?: string;
   }) => void;
   setLatency: (ms: number) => void;
@@ -66,12 +69,13 @@ export const useNearShare = create<NearShareState>((set, get) => ({
   error: null,
   serverLabel: "",
   hostName: "NearShare host",
+  hostId: "",
   selfId: "",
   selfName: "This device",
   latencyMs: 0,
 
   devices: [],
-  transfers: [],
+  uploads: [], transfers: [],
   notes: [],
   clips: [],
   activeDeviceId: null,
@@ -119,22 +123,24 @@ export const useNearShare = create<NearShareState>((set, get) => ({
       selfId: p.selfId,
       selfName: p.selfName,
       hostName: p.hostName ?? s.hostName,
+      hostId: p.hostId ?? s.hostId,
       serverLabel: p.serverLabel ?? s.serverLabel,
     })),
   setLatency: (ms) => set({ latencyMs: ms }),
 
   goLive: () =>
-    set({ live: true, devices: [], transfers: [], notes: [], clips: [], activeDeviceId: null }),
+    set({ live: true, devices: [], uploads: [], transfers: [], notes: [], clips: [], activeDeviceId: null }),
   goOffline: () =>
     set({
       live: false,
       status: "offline",
       devices: [],
-      transfers: [],
+      uploads: [], transfers: [],
       notes: [],
       clips: [],
       activeDeviceId: null,
       bridge: null,
+      hostId: "",
     }),
 
   applyDevices: (list) => {
@@ -147,6 +153,7 @@ export const useNearShare = create<NearShareState>((set, get) => ({
   },
 
   applyUpload: (upload) => {
+    set(s=>({uploads:[upload,...s.uploads.filter(item=>item.uploadId!==upload.uploadId)].slice(0,1000)}));
     const t = toTransfer(upload, get().selfId);
     get().upsertTransfer(t);
   },

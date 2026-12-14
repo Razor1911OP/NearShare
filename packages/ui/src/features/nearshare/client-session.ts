@@ -30,16 +30,18 @@ function vault(): Vault {
 }
 
 export async function restoreClientSession() {
+  const previous = current;
   try {
     localStorage.removeItem("nearshare:session");
     const raw = await vault().read();
-    if (!raw) return null;
+    if (!raw || current !== previous) return null;
     const session = JSON.parse(raw) as ClientSession | null;
     if (!session || session.expiresAt <= Date.now() || !/^[A-Za-z0-9_-]{43}$/.test(session.token) ||
         (session.sessionKey !== undefined && !/^[A-Za-z0-9_-]{86}$/.test(session.sessionKey))) {
       await saveClientSession(null);
       return null;
     }
+    current = session;
     return session;
   } catch { return null; }
 }
@@ -62,6 +64,19 @@ export function authorizedFetch(base: string, url: string, init: RequestInit = {
   const headers = new Headers(init.headers);
   if (session) headers.set("Authorization", `Bearer ${session.token}`);
   return fetch(url, { ...init, headers, redirect: "error" });
+}
+
+export async function checkClientSession(base: string, url: string) {
+  const privateSession = Boolean(clientSession(base)?.sessionKey);
+  try {
+    return await authorizedFetch(base, url, { signal: AbortSignal.timeout(6000) });
+  } catch (error) {
+    if (privateSession) {
+      const { UnverifiedPrivateResponse } = await import("@nearshare/shared/private-fetch");
+      if (error instanceof UnverifiedPrivateResponse && (error.status === 401 || error.status === 403)) return null;
+    }
+    throw error;
+  }
 }
 
 export function openClientSocket(url: string, session: ClientSession) {

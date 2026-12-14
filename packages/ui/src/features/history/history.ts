@@ -154,8 +154,9 @@ export function historyFromUploads(uploads: HostUpload[], context: {
   selfId: string; host: string; hostBase: string; localHost: boolean; devices: { id: string; name: string }[];
 }) {
   return uploads.flatMap((upload): HistoryEntry[] => {
-    const sent = upload.senderId === context.selfId;
-    const addressed = upload.targetId === context.selfId || (context.localHost && !upload.targetId);
+    const sent = upload.senderId === context.selfId || (context.localHost && upload.senderRole === "host");
+    const toHost = upload.targetRole === "host" || !upload.targetId;
+    const addressed = upload.targetId === context.selfId || (context.localHost && toHost);
     if (!sent && !addressed) return [];
     const finishedAt = Date.parse(upload.receivedAt);
     if (!Number.isFinite(finishedAt)) return [];
@@ -164,8 +165,8 @@ export function historyFromUploads(uploads: HostUpload[], context: {
       bytes: upload.totalBytes, status: "Completed", verified: upload.verified === true, mode: upload.mode,
       startedAt: (upload.startedAt && Date.parse(upload.startedAt)) || finishedAt, finishedAt,
       host: context.host, localHost: context.localHost, hostBase: context.hostBase,
-      device: sent ? (upload.targetId ? context.devices.find(({ id }) => id === upload.targetId)?.name ?? "Unknown device" : context.host) : upload.senderName,
-      targetId: sent ? upload.targetId : undefined,
+      device: sent ? (toHost ? context.host : context.devices.find(({ id }) => id === upload.targetId)?.name ?? "Unknown device") : upload.senderName,
+      targetId: sent && !toHost ? upload.targetId : undefined,
     }];
   });
 }

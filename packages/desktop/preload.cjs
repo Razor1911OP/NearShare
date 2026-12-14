@@ -1,11 +1,16 @@
 const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("nearShareDesktop", {
+  windows: process.platform === "win32",
+  preferences: (options) => ipcRenderer.invoke("nearshare:preferences",options),
+  chrome: (dark) => ipcRenderer.invoke("nearshare:chrome", dark),
   info: () => ipcRenderer.invoke("nearshare:role-info"),
   startHost: () => ipcRenderer.invoke("nearshare:start-host"),
   stopHost: () => ipcRenderer.invoke("nearshare:stop-host"),
   rememberJoin: () => ipcRenderer.invoke("nearshare:remember-join"),
+  deviceId: () => ipcRenderer.invoke("nearshare:device-id"),
   discover: () => ipcRenderer.invoke("nearshare:discover"),
+  inbox: (options) => ipcRenderer.invoke("nearshare:inbox", options),
   revealInbox: (uploadId, relativePath) => ipcRenderer.invoke("nearshare:reveal-inbox", uploadId, relativePath),
 });
 contextBridge.exposeInMainWorld("nearShareHistory", {

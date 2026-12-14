@@ -1,3 +1,5 @@
+import { Capacitor } from "@capacitor/core";
+
 type Detector = new (options: { formats: string[] }) => {
   detect(image: ImageBitmap): Promise<{ rawValue: string }[]>;
 };
@@ -6,7 +8,8 @@ export async function readInvitationQr(file: File): Promise<string> {
   const image = await createImageBitmap(file);
   try {
     const Detector = (globalThis as { BarcodeDetector?: Detector }).BarcodeDetector;
-    if (Detector) {
+    // Some Android WebViews expose BarcodeDetector but cannot complete detection.
+    if (Detector && Capacitor.getPlatform() !== "android") {
       const result = await new Detector({ formats: ["qr_code"] }).detect(image).catch(() => []);
       if (result[0]?.rawValue) return result[0].rawValue;
     }

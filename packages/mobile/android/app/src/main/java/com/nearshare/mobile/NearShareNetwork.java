@@ -5,6 +5,7 @@ import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.os.Build;
+import android.os.SystemClock;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 import android.content.Context;
@@ -28,6 +29,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Semaphore;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
+import java.util.ArrayList;
+import java.util.Comparator;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
@@ -36,6 +39,7 @@ import javax.crypto.spec.GCMParameterSpec;
 @CapacitorPlugin(name = "NearShareNetwork")
 public class NearShareNetwork extends Plugin {
     private static final String SESSION_KEY = "nearshare-client-session";
+    private static final int CONNECT_TIMEOUT_MS = 5000;
     private final ExecutorService io = Executors.newCachedThreadPool();
     private final Map<String, ServerSocket> relays = new HashMap<>();
     private final Semaphore connections = new Semaphore(16);
@@ -58,15 +62,17 @@ public class NearShareNetwork extends Plugin {
         try {
             String value = call.getString("value");
             var store = getContext().getSharedPreferences("nearshare-vault", Context.MODE_PRIVATE).edit();
-            if (value == null) store.remove(SESSION_KEY).apply();
+            if (value == null) store.remove(SESSION_KEY);
             else {
                 if (value.length() > 8192) { call.reject("Session record too large"); return; }
                 Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
                 cipher.init(Cipher.ENCRYPT_MODE, vaultKey());
                 String iv = Base64.encodeToString(cipher.getIV(), Base64.NO_WRAP);
                 String encrypted = Base64.encodeToString(cipher.doFinal(value.getBytes(StandardCharsets.UTF_8)), Base64.NO_WRAP);
-                store.putString(SESSION_KEY, iv + "." + encrypted).apply();
+                store.putString(SESSION_KEY, iv + "." + encrypted);
             }
+            // The Capacitor plugin thread waits for disk before acknowledging a save or removal.
+            if (!store.commit()) throw new IOException("Could not persist the Android session change.");
             call.resolve();
         } catch (Exception error) { call.reject("Android session vault unavailable", error); }
     }
@@ -104,20 +110,51 @@ public class NearShareNetwork extends Plugin {
         return result;
     }
 
-    private Socket connect(InetSocketAddress destination) throws IOException {
-        ConnectivityManager manager = getContext().getSystemService(ConnectivityManager.class);
-        for (Network network : manager.getAllNetworks()) {
-            NetworkCapabilities capabilities = manager.getNetworkCapabilities(network);
-            if (capabilities != null && capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
-                return connect(network.getSocketFactory().createSocket(), destination);
-            }
-        }
-        throw new IOException("No Wi-Fi connection. Connect to the host's Wi-Fi first.");
+    static int routePriority(boolean wifi, boolean localNetwork, boolean onLink) {
+        if (localNetwork) return onLink ? 0 : Integer.MAX_VALUE;
+        if (wifi) return onLink ? 1 : 2;
+        return Integer.MAX_VALUE;
     }
 
-    private static Socket connect(Socket socket, InetSocketAddress destination) throws IOException {
+    private record Route(Network network, int priority) {}
+
+    private Socket connect(InetSocketAddress destination) throws IOException {
+        ConnectivityManager manager = getContext().getSystemService(ConnectivityManager.class);
+        ArrayList<Route> routes = new ArrayList<>();
+        for (Network network : manager.getAllNetworks()) {
+            NetworkCapabilities capabilities = manager.getNetworkCapabilities(network);
+            if (capabilities == null) continue;
+            boolean wifi = capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI);
+            boolean localNetwork = Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM &&
+                capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_LOCAL_NETWORK);
+            if (!wifi && !localNetwork) continue;
+            var properties = manager.getLinkProperties(network);
+            boolean onLink = properties != null && properties.getRoutes().stream().anyMatch(route ->
+                !route.hasGateway() && route.getDestination().getPrefixLength() > 0 &&
+                    route.getDestination().contains(destination.getAddress()));
+            int priority = routePriority(wifi, localNetwork, onLink);
+            if (priority != Integer.MAX_VALUE) routes.add(new Route(network, priority));
+        }
+        routes.sort(Comparator.comparingInt(Route::priority));
+        long deadline = SystemClock.elapsedRealtime() + CONNECT_TIMEOUT_MS;
+        IOException failure = null;
+        for (int i = 0; i < routes.size(); i++) {
+            long remaining = deadline - SystemClock.elapsedRealtime();
+            if (remaining <= 0) break;
+            int timeout = (int) Math.max(1, remaining / (routes.size() - i));
+            try {
+                return connect(routes.get(i).network().getSocketFactory().createSocket(), destination, timeout);
+            } catch (IOException error) {
+                if (failure == null) failure = error;
+            }
+        }
+        if (failure != null) throw failure;
+        throw new IOException("No Wi-Fi or local hotspot route to this host. Use the host's address on the shared network.");
+    }
+
+    private static Socket connect(Socket socket, InetSocketAddress destination, int timeout) throws IOException {
         try {
-            socket.connect(destination, 5000);
+            socket.connect(destination, timeout);
             socket.setTcpNoDelay(true);
             return socket;
         } catch (IOException error) {

@@ -1,5 +1,7 @@
-import { authorizedFetch, clientSession, openClientSocket, restoreClientSession, saveClientSession, type ClientSession } from "./client-session";
+import { authorizedFetch, checkClientSession, clientSession, openClientSocket, restoreClientSession, saveClientSession, type ClientSession } from "./client-session";
 import type { PairResult } from "@nearshare/shared/private-join";
+import { socketReplacedCode, socketReplacedReason } from "@nearshare/shared/socket";
+import { canDirect, receiveDirect, showProgress } from "../transfers/direct";
 import { Capacitor } from "@capacitor/core";
 import { newId } from './identity';
 import { nativeTransfer, prepareNativeConnection } from "./native-network";
@@ -23,6 +25,7 @@ import { safePath } from "@nearshare/shared/paths";
  * clipboard sync and resumable uploads.
  */
 export type HostIdentity = { token: string; id: string };
+const unconfirmedPrivateSession = "The host could not confirm this Private session. Enter a fresh pairing code to reconnect.";
 
 export function hostFetch(token: string, path: string, init: RequestInit = {}) {
   const url = new URL(path, window.location.origin);
@@ -40,6 +43,10 @@ export function useTransport(host?: HostIdentity) {
   const retryRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pingRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const manualClose = useRef(false);
+  const cancelReconnect = useCallback(() => {
+    if (retryRef.current !== null) clearTimeout(retryRef.current);
+    retryRef.current = null;
+  }, []);
   const connectionBase = useCallback(() => hostToken ? "" : getServerBase(), [hostToken]);
   const request = useCallback((path: string, init?: RequestInit) => {
     return hostToken ? hostFetch(hostToken, path, init) : authorizedFetch(getServerBase(), path, init);
@@ -71,6 +78,7 @@ export function useTransport(host?: HostIdentity) {
       if (currentSocket !== socketRef.current) return;
       const uploads = (history?.uploads ?? []) as HostUpload[];
       void rememberUploads(uploads);
+      useNearShare.setState({uploads});
       uploads
         .slice(0, 25)
         .reverse()
@@ -83,7 +91,7 @@ export function useTransport(host?: HostIdentity) {
 
   const openSocket = useCallback((session: ClientSession) => {
     manualClose.current = false;
-    if (retryRef.current) clearTimeout(retryRef.current);
+    cancelReconnect();
     const previous = socketRef.current;
     socketRef.current = null;
     previous?.close();
@@ -109,6 +117,11 @@ export function useTransport(host?: HostIdentity) {
       socketRef.current = null;
       const s = useNearShare.getState();
       if (manualClose.current) return;
+      if (event.code === socketReplacedCode || (event.code === 1008 && event.reason === socketReplacedReason)) {
+        s.goOffline();
+        s.setStatus("denied", "This session is open in another NearShare window. Reload to use it here.");
+        return;
+      }
       if (event.code === 1008 && !hostToken) {
         s.goOffline();
         s.setStatus("denied", "This client session expired or was revoked.");
@@ -116,49 +129,59 @@ export function useTransport(host?: HostIdentity) {
         return;
       }
       s.setStatus("connecting", "Reconnecting…");
-      retryRef.current = setTimeout(async () => {
+      const retry = setTimeout(async () => {
+        if (retryRef.current !== retry) return;
         try {
-          if (hostToken) { if (!manualClose.current) openSocket(session); return; }
-          const status = await authorizedFetch(session.base, apiUrl("/api/client/session", session.base));
-          if (status.status === 401 || status.status === 403) {
-            void saveClientSession(null);
-            s.goOffline();
-            s.setStatus("denied", "This client session expired or was revoked.");
-            return;
+          if (!hostToken) {
+            const status = await checkClientSession(session.base, apiUrl("/api/client/session", session.base));
+            if (retryRef.current !== retry) return;
+            if (!status || status.status === 401 || status.status === 403) {
+              cancelReconnect();
+              if (status) void saveClientSession(null);
+              s.goOffline();
+              s.setStatus("denied", status ? "This client session expired or was revoked." : unconfirmedPrivateSession);
+              return;
+            }
           }
         } catch {}
-        if (!manualClose.current) openSocket(session);
+        if (retryRef.current === retry) openSocket(session);
       }, 1800);
+      retryRef.current = retry;
     };
 
     socket.onerror = () => {
       if (socketRef.current !== socket) return;
       useNearShare.getState().setStatus("connecting", "Link unstable…");
     };
-  }, [hostToken]);
+  }, [cancelReconnect, hostToken]);
 
   const handleMessage = useCallback(
     (msg: HostMessage) => {
       const store = useNearShare.getState();
       switch (msg.type) {
         case "hello": {
-          const self = msg.sender ?? undefined;
           store.setIdentity({
-            selfId:
-              (msg as unknown as { self?: { id: string; name: string } }).self?.id ?? store.selfId,
-            selfName:
-              (msg as unknown as { self?: { id: string; name: string } }).self?.name ??
-              store.selfName,
-            hostName:
-              (msg as unknown as { host?: { name: string } }).host?.name ?? "NearShare host",
+            selfId: msg.self?.id ?? store.selfId,
+            selfName: msg.self?.name ?? store.selfName,
+            hostId: msg.host?.id,
+            hostName: msg.host?.name ?? "NearShare host",
             serverLabel: serverLabel(connectionBase()),
           });
-          void self;
           store.setStatus("connected");
           if (msg.devices) useNearShare.getState().applyDevices(msg.devices);
+          if(canDirect()) send({type:"direct-ready", version:1});
           void hydrate();
           break;
         }
+        case "direct-offer":
+          if(!hostToken && msg.uploadId)void receiveDirect(msg.uploadId,connectionBase());
+          break;
+        case "direct-saved":
+          toast.success("Recipient saved and verified the transfer");
+          break;
+        case "direct-progress":
+          if(hostToken)showProgress(msg);
+          break;
         case "devices":
         case "device-paired":
         case "device-online":
@@ -192,7 +215,8 @@ export function useTransport(host?: HostIdentity) {
             store.applyUpload(msg.upload);
             void rememberUploads([msg.upload]);
             if (msg.upload.senderId !== store.selfId) {
-              toast.success(`${msg.upload.senderName} sent ${msg.upload.fileCount} file(s)`);
+              const sender=msg.upload.senderRole==="host"?store.hostName:msg.upload.senderName;
+              if(!msg.upload.direct||hostToken||!canDirect())toast.success(sender+" sent "+msg.upload.fileCount+(msg.upload.fileCount===1?" file":" files"));
             }
           }
           break;
@@ -237,7 +261,7 @@ export function useTransport(host?: HostIdentity) {
           break;
       }
     },
-    [connectionBase, hydrate, rememberUploads, send],
+    [connectionBase, hostToken, hydrate, rememberUploads, send],
   );
 
   const upload = useCallback(
@@ -245,6 +269,7 @@ export function useTransport(host?: HostIdentity) {
       const store = useNearShare.getState();
       const localId = newId();
       const base = connectionBase();
+      const destinationId = !hostToken && targetId === store.hostId ? undefined : targetId;
       const totalBytes = staged.reduce((s, e) => s + e.file.size, 0);
       const label = staged.length === 1 ? staged[0]!.file.name : `${staged.length} files`;
       let record: HistoryEntry = {
@@ -253,7 +278,7 @@ export function useTransport(host?: HostIdentity) {
           originalName: file.name, relativePath: safePath(relativePath || file.name),
           bytes: file.size, mimeType: file.type || "application/octet-stream",
         })),
-        bytes: totalBytes, targetId, device: store.devices.find(({ id }) => id === targetId)?.name ?? store.hostName,
+        bytes: totalBytes, targetId: destinationId, device: store.devices.find(({ id }) => id === destinationId)?.name ?? store.hostName,
         host: store.hostName, hostBase: hostToken ? "" : base || location.origin, localHost: Boolean(hostToken),
         startedAt: Date.now(), mode: !hostToken && clientSession(base)?.sessionKey ? "Private" : "Turbo",
         verified: false, resumable: Boolean(recoveryId),
@@ -272,7 +297,7 @@ export function useTransport(host?: HostIdentity) {
         bytes: totalBytes,
         progress: 0,
         speedMbps: 0,
-        deviceId: targetId ?? "host",
+        deviceId: destinationId ?? "host",
         direction: "out",
         state: "active",
         encryption: !hostToken && clientSession(base)?.sessionKey ? "Private" :
@@ -288,11 +313,13 @@ export function useTransport(host?: HostIdentity) {
           apiUrl: (route) => apiUrl(route, base),
           fetcher: (url, init) => hostToken ? hostFetch(hostToken, String(url), init) : authorizedFetch(base, String(url), init),
           staged,
+          direct:canDirect(),
           senderId: store.selfId,
           senderName: store.selfName,
-          ...(targetId ? { targetId } : {}),
+          ...(destinationId ? { targetId: destinationId } : {}),
           ...(recoveryId ? { recovery: { uploadId: recoveryId } } : {}),
-          onSession: (id) => {
+          onSession: (id,direct) => {
+            useNearShare.getState().patchTransfer(localId,{direct});
             const previous = record.id;
             record = { ...record, id, status: "Sending", resumable: true };
             void saveHistory([record], previous);
@@ -323,7 +350,7 @@ export function useTransport(host?: HostIdentity) {
             uploadHint: { uploadId: result.uploadId, fileCount: result.fileCount },
           });
         }
-        toast.success(`Sent ${label}`);
+        toast.success(result.direct && result.targetRole==="client" ? "Verified at host · "+label : "Sent "+label);
         return true;
       } catch (err) {
         const message = err instanceof Error ? err.message : "Transfer failed";
@@ -386,6 +413,7 @@ export function useTransport(host?: HostIdentity) {
     const deviceName = name.trim() || identity.name;
     store.setStatus("connecting");
     try {
+      const deviceId = await window.nearShareDesktop?.deviceId() ?? identity.id;
       await prepareNativeConnection(base);
       const post = async (path: string, data: object) => {
         const response = await fetch(apiUrl(path, base), {
@@ -396,7 +424,7 @@ export function useTransport(host?: HostIdentity) {
         if (!response.ok) throw new Error(result.error || `Host returned HTTP ${response.status}`);
         return result as PairResult;
       };
-      const device = { deviceId: identity.id, name: deviceName };
+      const device = { deviceId, name: deviceName };
       if (!privateMode) {
         const response = await fetch(apiUrl("/api/info", base), {
           cache: "no-store", redirect: "error", signal: AbortSignal.timeout(8000),
@@ -415,17 +443,19 @@ export function useTransport(host?: HostIdentity) {
         result = exchange ? await exchange.claim(result.pending) : await post("/api/pair/claim", { pending: result.pending });
       }
       if (!result.token) throw new Error("The approval request expired.");
-      const session = { base, token: result.token, name: deviceName, id: identity.id, expiresAt: result.expiresAt, sessionKey: exchange?.sessionKey };
+      const session = { base, token: result.token, name: deviceName, id: deviceId, expiresAt: result.expiresAt, sessionKey: exchange?.sessionKey };
+      cancelReconnect();
       setServerBase(base);
       persistDeviceName(deviceName);
       await saveClientSession(session);
       activate(session, result.host?.deviceName);
+      toast.success("Paired with "+(result.host?.deviceName || "NearShare"));
       return true;
     } catch (error) {
       store.setStatus("denied", error instanceof Error ? error.message : "Cannot reach host.");
       return false;
     }
-  }, [activate]);
+  }, [activate, cancelReconnect]);
 
   const disconnect = useCallback(() => {
     if (useNearShare.getState().transfers.some((transfer) => transfer.state === "active") &&
@@ -433,14 +463,14 @@ export function useTransport(host?: HostIdentity) {
     const base = getServerBase();
     void authorizedFetch(base, apiUrl("/api/client/forget", base), { method: "POST" }).catch(() => {});
     manualClose.current = true;
-    if (retryRef.current) clearTimeout(retryRef.current);
+    cancelReconnect();
     socketRef.current?.close();
     socketRef.current = null;
     void saveClientSession(null);
     void clearHistoryOnLeave();
     setServerBase("");
     useNearShare.getState().goOffline();
-  }, []);
+  }, [cancelReconnect]);
 
   // Restore only the token obtained from an explicit join.
   useEffect(() => {
@@ -454,28 +484,29 @@ export function useTransport(host?: HostIdentity) {
       if (!active || !session) return;
       try {
         await prepareNativeConnection(session.base);
-        if (!active) return;
+        if (!active || clientSession(session.base) !== session) return;
         setServerBase(session.base);
-        await saveClientSession(session);
-        const response = await authorizedFetch(session.base, apiUrl("/api/client/session", session.base), {
-          signal: AbortSignal.timeout(6000),
-        });
-        if (!active) return;
+        const response = await checkClientSession(session.base, apiUrl("/api/client/session", session.base));
+        if (!active || clientSession(session.base) !== session) return;
+        if (!response) {
+          useNearShare.getState().setStatus("denied", unconfirmedPrivateSession);
+          return;
+        }
         if (!response.ok) {
           if (response.status === 401 || response.status === 403) await saveClientSession(null);
           return;
         }
         const result = await response.json();
-        if (active) activate(session, result.host?.deviceName);
+        if (active && clientSession(session.base) === session) activate(session, result.host?.deviceName);
       } catch { /* open the Join screen after a network failure */ }
     })();
     return () => {
       active = false;
       manualClose.current = true;
-      if (retryRef.current) clearTimeout(retryRef.current);
+      cancelReconnect();
       socketRef.current?.close();
     };
-  }, [activate, hostId, hostToken]);
+  }, [activate, cancelReconnect, hostId, hostToken]);
 
   // Latency probe while live.
   useEffect(() => {

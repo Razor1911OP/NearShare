@@ -1,12 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <data-extraction-rules>
     <cloud-backup>
+        <exclude domain="file" path="inbox/" />
+        <exclude domain="file" path="incoming/" />
+        <exclude domain="sharedpref" path="nearshare-vault.xml" />
         <exclude domain="database" path="transfer-history.sqlite" />
         <exclude domain="database" path="transfer-history.sqlite-wal" />
         <exclude domain="database" path="transfer-history.sqlite-shm" />
         <exclude domain="database" path="transfer-history.sqlite-journal" />
     </cloud-backup>
     <device-transfer>
+        <exclude domain="file" path="inbox/" />
+        <exclude domain="file" path="incoming/" />
+        <exclude domain="sharedpref" path="nearshare-vault.xml" />
         <exclude domain="database" path="transfer-history.sqlite" />
         <exclude domain="database" path="transfer-history.sqlite-wal" />
         <exclude domain="database" path="transfer-history.sqlite-shm" />
