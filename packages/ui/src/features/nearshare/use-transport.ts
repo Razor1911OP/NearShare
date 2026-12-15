@@ -1,6 +1,7 @@
 import { authorizedFetch, checkClientSession, clientSession, openClientSocket, restoreClientSession, saveClientSession, type ClientSession } from "./client-session";
 import type { PairResult } from "@nearshare/shared/private-join";
 import { socketReplacedCode, socketReplacedReason } from "@nearshare/shared/socket";
+import { controlUpload } from "../transfers/transfer-controls";
 import { canDirect, receiveDirect, showProgress } from "../transfers/direct";
 import { Capacitor } from "@capacitor/core";
 import { newId } from './identity';
@@ -268,6 +269,8 @@ export function useTransport(host?: HostIdentity) {
     async (staged: StagedFile[], targetId?: string, recoveryId?: string, historyId?: string) => {
       const store = useNearShare.getState();
       const localId = newId();
+      const controller = new AbortController();
+      const removeControls = controlUpload(localId, controller);
       const base = connectionBase();
       const destinationId = !hostToken && targetId === store.hostId ? undefined : targetId;
       const totalBytes = staged.reduce((s, e) => s + e.file.size, 0);
@@ -294,6 +297,9 @@ export function useTransport(host?: HostIdentity) {
       store.upsertTransfer({
         id: localId,
         fileName: label,
+        files: record.files,
+        fileCount: staged.length,
+        phase: "queued",
         bytes: totalBytes,
         progress: 0,
         speedMbps: 0,
@@ -314,12 +320,14 @@ export function useTransport(host?: HostIdentity) {
           fetcher: (url, init) => hostToken ? hostFetch(hostToken, String(url), init) : authorizedFetch(base, String(url), init),
           staged,
           direct:canDirect(),
+          signal: controller.signal,
+          onPhase: (phase) => useNearShare.getState().patchTransfer(localId,{phase}),
           senderId: store.selfId,
           senderName: store.selfName,
           ...(destinationId ? { targetId: destinationId } : {}),
           ...(recoveryId ? { recovery: { uploadId: recoveryId } } : {}),
           onSession: (id,direct) => {
-            useNearShare.getState().patchTransfer(localId,{direct});
+            useNearShare.getState().patchTransfer(localId,{direct,phase:"sending"});
             const previous = record.id;
             record = { ...record, id, status: "Sending", resumable: true };
             void saveHistory([record], previous);
@@ -353,7 +361,16 @@ export function useTransport(host?: HostIdentity) {
         toast.success(result.direct && result.targetRole==="client" ? "Verified at host · "+label : "Sent "+label);
         return true;
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Transfer failed";
+        if(controller.signal.aborted){
+          const paused = controller.signal.reason === "pause";
+          await saveHistory([{ ...record, status: paused?"Paused":"Cancelled", finishedAt: Date.now() }]);
+          useNearShare.getState().patchTransfer(localId,{state:paused?"paused":"cancelled",speedMbps:0});
+          toast(paused?"Paused. Send the same selection to resume.":"Transfer cancelled");
+          return false;
+        }
+        const message = err instanceof DOMException && err.name === "NotReadableError"
+          ? "The file could not be read and may have changed. Select it again to retry."
+          : err instanceof Error ? err.message : "Transfer failed";
         const reason = message.replace(/(?:https?:\/\/\S+|[A-Za-z0-9_-]{43,})/g, "[redacted]").slice(0, 500);
         await saveHistory([{ ...record, status: "Failed", error: reason, finishedAt: Date.now() }]);
         useNearShare
@@ -362,6 +379,7 @@ export function useTransport(host?: HostIdentity) {
         toast.error(message);
         return false;
       } finally {
+        removeControls();
         finishNativeTransfer();
       }
     },

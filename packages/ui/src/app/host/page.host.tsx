@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Action } from "@/components/ns/action";
 import { Panel } from "@/components/ns/panel";
+import { ActiveTransfer } from "@/features/transfers/active-transfer";
 import { TransfersPanel } from "@/features/transfers/transfers-panel";
 import { FileInbox } from "@/features/transfers/inbox";
 import { Startup } from "@/features/shell/app-frame";
@@ -29,6 +30,10 @@ export default function HostPage() {
   const [token, setToken] = useState("");
   const [host, setHost] = useState<HostState>();
   const [qr, setQr] = useState("");
+  const [inviteLink, setInviteLink] = useState("");
+  const [inviteAction, setInviteAction] = useState("");
+  const [canShare, setCanShare] = useState(false);
+  useEffect(()=>setCanShare(typeof navigator.share==="function"),[]);
   const [uploads, setUploads] = useState<HostUpload[]>([]);
   const [report, setReport] = useState("");
   const [publicAdapters, setPublicAdapters] = useState<string[]>([]);
@@ -93,7 +98,9 @@ export default function HostPage() {
     if (!code) return;
     let active = true;
     setQr("");
-    void request("/api/qr").then(({ qr }) => { if (active) setQr(qr); }).catch(() => {});
+    setInviteLink("");
+    setInviteAction("");
+    void request("/api/qr").then(({ qr,url }) => { if (active){setQr(qr);setInviteLink(url);} }).catch(() => {});
     return () => { active = false; };
   }, [code, request]);
 
@@ -127,7 +134,18 @@ export default function HostPage() {
               <p className="font-mono text-3xl font-bold tracking-[0.12em] text-primary sm:text-4xl">{seconds > 0 ? host.code : "Expired"}</p>
               <p className="text-sm">{seconds > 0 ? `Expires in ${seconds}s` : "Generate a new code to invite a device."}</p>
               <p className="break-all text-sm text-muted-foreground">{host.lanUrl}</p>
-              <Action variant="primary" className="min-h-12" onClick={() => void action("/api/admin/code")}>Regenerate</Action>
+              <div className="flex flex-wrap gap-2">
+                <Action variant={seconds>0?"quiet":"primary"} className="min-h-12" onClick={() => void action("/api/admin/code")}>Regenerate</Action>
+                {seconds>0 && inviteLink && <>
+                  <Action variant="primary" className="min-h-12" onClick={async()=>{
+                    try{await navigator.clipboard.writeText(inviteLink);setInviteAction("Invitation link copied.");}
+                    catch{setInviteAction("Select and copy the invitation link below.");}
+                  }}>Copy link</Action>
+                  {canShare && <Action className="min-h-12" onClick={()=>void navigator.share({title:"Join NearShare",url:inviteLink}).catch(()=>{})}>Share link</Action>}
+                </>}
+              </div>
+              {inviteAction && <p role="status" className="text-xs">{inviteAction}</p>}
+              {inviteAction.startsWith("Select") && <input className="w-full rounded-lg border p-2 text-xs" readOnly aria-label="Invitation link" value={inviteLink} onFocus={event=>event.target.select()}/>}
             </div>
           </div>
           <details className="mt-4 border-t border-border pt-2 text-sm">
@@ -166,6 +184,8 @@ export default function HostPage() {
       <details className="surface-panel rounded-2xl p-4">
        <summary className="flex min-h-12 cursor-pointer items-center font-semibold">Diagnostics</summary>
         <div className="flex flex-wrap gap-2">
+          {typeof window!=="undefined" && window.nearShareDesktop?.windows &&
+            <Action size="sm" className="min-h-12" onClick={()=>void window.nearShareDesktop!.fixFirewall().catch(()=>setError("Unable to open Windows Firewall setup."))}>Fix connection</Action>}
           <Action size="sm" onClick={() => void request("/api/diagnostics").then((data) => {
             const profiles: { adapter: string; profile: string }[] = data.networkProfiles ?? [];
             setPublicAdapters(profiles.filter(({ profile }) => profile === "Public").map(({ adapter }) => adapter));
@@ -215,6 +235,7 @@ export default function HostPage() {
           </div>
           <AppearanceButton />
         </header>
+        <ActiveTransfer />
         {hub}
         {typeof window !== "undefined" && window.nearShareDesktop && stop}
         <details className="surface-panel rounded-2xl p-4">

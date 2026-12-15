@@ -1,7 +1,7 @@
 {
   "name": "@nearshare/desktop",
   "productName": "NearShare",
-  "version": "0.3.0",
+  "version": "0.4.0-preview.1",
   "description": "NearShare LAN file sharing host",
   "author": "NearShare",
   "private": true,
@@ -29,6 +29,7 @@
       "inbox.mjs"
     ],
     "extraResources": [
+      {"from":"build","to":"firewall","filter":["*NearShareFirewall.ps1"]},
       {
         "from": "../ui/out",
         "to": "ui"
@@ -40,7 +41,7 @@
     ],
     "win": {
       "target": "nsis",
-      "icon": "../ui/public/icon-512.png"
+      "icon": "build/nearshare.ico"
     },
     "nsis": {
       "oneClick": false,

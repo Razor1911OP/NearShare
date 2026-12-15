@@ -5,6 +5,8 @@ import android.app.DownloadManager;
 import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
+import android.system.Os;
+import android.system.StructStat;
 import android.os.ParcelFileDescriptor;
 import android.provider.OpenableColumns;
 import android.provider.DocumentsContract;
@@ -44,7 +46,16 @@ public class ShareReceiver extends Plugin {
     private final ExecutorService io = Executors.newFixedThreadPool(4);
     private boolean closingDownloads;
     private record DownloadSink(Uri uri, OutputStream stream) {}
-    private record Source(File cached, Uri document, long size) {}
+    private record Source(File cached, Uri document, long size, StructStat sampled) {}
+
+    private static void verifySource(Source source, FileInputStream stream) throws Exception {
+        StructStat current = Os.fstat(stream.getFD());
+        StructStat original = source.sampled();
+        if (stream.getChannel().size() != source.size() || current.st_dev != original.st_dev
+            || current.st_ino != original.st_ino || current.st_mtime != original.st_mtime) {
+            throw new EOFException("File moved or changed while sending. Select it again to retry.");
+        }
+    }
 
     @Override
     public void load() {
@@ -248,7 +259,7 @@ public class ShareReceiver extends Plugin {
             long size = input.getChannel().size();
             input.getChannel().position(0);
             String id = UUID.randomUUID().toString();
-            files.put(id, new Source(null, uri, size));
+            files.put(id, new Source(null, uri, size, Os.fstat(input.getFD())));
             record = describe(id, name, type, size);
         } catch (java.io.IOException ignored) {
             // Non-seekable providers need a private temporary copy for parallel chunk reads.
@@ -287,7 +298,12 @@ public class ShareReceiver extends Plugin {
             throw error;
         }
         String id = staged.getName();
-        files.put(id, new Source(staged, null, staged.length()));
+        try (FileInputStream snapshot = new FileInputStream(staged)) {
+            files.put(id, new Source(staged, null, staged.length(), Os.fstat(snapshot.getFD())));
+        } catch (Exception error) {
+            staged.delete();
+            throw error;
+        }
         return describe(id, name, type, staged.length());
     }
 
@@ -331,16 +347,18 @@ public class ShareReceiver extends Plugin {
                 return;
             }
             try (FileInputStream reader = openSource(source)) {
+                verifySource(source, reader);
                 ByteBuffer data = ByteBuffer.allocate(length);
                 var channel = reader.getChannel();
                 while (data.hasRemaining()) {
                     if (channel.read(data, start + data.position()) < 0) throw new EOFException("File changed while sending.");
                 }
                 JSObject result = new JSObject();
+                verifySource(source, reader);
                 result.put("base64", Base64.encodeToString(data.array(), Base64.NO_WRAP));
                 call.resolve(result);
             } catch (Exception error) {
-                call.reject("Could not read the shared file", error);
+                call.reject("File could not be read and may have changed. Select it again to retry.", error);
             }
         });
     }
@@ -484,17 +502,19 @@ public class ShareReceiver extends Plugin {
         io.execute(() -> {
             Source source = files.get(call.getString("id", ""));
             if (source == null) { call.reject("File expired"); return; }
-            try (InputStream input = openSource(source)) {
+            try (FileInputStream input = openSource(source)) {
+                verifySource(source, input);
                 MessageDigest hash = MessageDigest.getInstance("SHA-256");
                 byte[] buffer = new byte[1024 * 1024];
                 for (int count; (count = input.read(buffer)) != -1;) hash.update(buffer, 0, count);
+                verifySource(source, input);
                 StringBuilder value = new StringBuilder();
                 for (byte item : hash.digest()) value.append(String.format(java.util.Locale.ROOT, "%02x", item & 255));
                 JSObject result = new JSObject();
                 result.put("sha256", value.toString());
                 call.resolve(result);
             } catch (Exception error) {
-                call.reject("Could not hash the shared file", error);
+                call.reject("File could not be verified and may have changed. Select it again to retry.", error);
             }
         });
     }

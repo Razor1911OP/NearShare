@@ -229,7 +229,7 @@ fastify.get("/api/qr", async () => {
   const primary = getPrimaryLanUrl();
   const joinUrl = new URL("/join", primary);
   const { code, privatePairing: protectedInvite } = pairing.state();
-  joinUrl.hash = new URLSearchParams({ code, ...(protectedInvite ? { private: "1" } : {}) }).toString();
+  joinUrl.hash = new URLSearchParams({ code, name: serverDeviceName.slice(0,70), ...(protectedInvite ? { private: "1" } : {}) }).toString();
   const qr = await QRCode.toDataURL(joinUrl.href, {
     width: 256,
     margin: 2,

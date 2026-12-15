@@ -29,6 +29,8 @@ export interface TransferFile {
 
 export interface Transfer {
   direct?: boolean;
+  phase?: "queued" | "sending" | "receiving" | "verifying" | "finalizing";
+  fileCount?:number;
   id: string;
   fileName: string;
   bytes: number;
@@ -36,7 +38,7 @@ export interface Transfer {
   speedMbps: number;
   deviceId: string;
   direction: "in" | "out";
-  state: "active" | "done" | "paused" | "failed";
+  state: "active" | "done" | "paused" | "failed" | "cancelled";
   encryption: string;
   verified: boolean;
   /** Present for completed host uploads — enables download links. */

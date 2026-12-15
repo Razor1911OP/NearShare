@@ -177,7 +177,7 @@ export function SendScreen({ active, onShare, resend, onResendHandled }: {
     { label: "Paste text", icon: Clipboard, select: () => paste.current?.showModal() },
   ];
 
-  return <section className="space-y-4" aria-labelledby="send-title">
+  return <section className={sending ? "space-y-4 ns-send-progress" : "space-y-4"} aria-labelledby="send-title">
     <header className="flex flex-wrap items-center justify-between gap-2">
       <div>
         <h2 id="send-title" className="text-2xl font-semibold sm:text-3xl">Choose what to send</h2>
@@ -229,15 +229,7 @@ export function SendScreen({ active, onShare, resend, onResendHandled }: {
           className="min-h-12 w-full rounded-lg bg-surface-sunken px-3 text-base" />
       </details>
     </div>}
-    {transfers.some((entry) => entry.state === "active" || entry.state === "failed") && <ul className="space-y-2">
-      {transfers.filter((entry) => entry.state === "active" || entry.state === "failed").slice(0, 4).map((entry) =>
-        <li key={entry.id} className="surface-panel rounded-xl p-3">
-          <p className="truncate text-sm font-semibold">{entry.fileName}</p>
-          <span className="ns-mode">{entry.direct ? "Direct" : "Standard"}</span>
-          <progress className="transfer-progress mt-2" aria-label={"Progress for " + entry.fileName} max={1} value={entry.progress} />
-          <p className="mt-1 text-sm text-muted-foreground">{entry.state === "failed" ? entry.error : entry.progress===1?"Verifying file…":entry.speedMbps + " Mb/s"}{entry.state === "active" && entry.progress<1 && entry.speedMbps > 0 ? " · " + Math.ceil(entry.bytes * (1 - entry.progress) * 8 / (entry.speedMbps * 1_000_000)) + "s left" : ""}</p>
-        </li>)}
-    </ul>}
+    {transfers.find(entry=>entry.direction==="out"&&entry.state==="failed")?.error && <p className="text-sm text-destructive" role="alert">The last send failed. Check the transfer in History or try sending again.</p>}
     <div className="send-bar" aria-label="Send actions">
       <button type="button" className="recipient-trigger" onClick={() => recipient.current?.showModal()}>
         <span className="text-xs text-muted-foreground">To</span><strong className="truncate">{targetName}</strong>

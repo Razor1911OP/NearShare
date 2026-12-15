@@ -2,7 +2,13 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Monitor, Smartphone } from "lucide-react";
 import { useNearShare } from "../nearshare/store";
+import { useTheme } from "./use-theme";
 import { motion, useReducedMotion } from "framer-motion";
+
+export function BrandIcon({size,className}:{size:number;className?:string}) {
+  const {appearance}=useTheme();
+  return <img src={appearance.style==="glass"?"/nearshare-glass.svg":"/nearshare-material.svg"} alt="" width={size} height={size} className={className} />;
+}
 
 export function Startup() {
   return (
@@ -10,7 +16,7 @@ export function Startup() {
       <div className="ns-pair" aria-hidden>
         <Monitor />
         <i />
-        <img src="/icon-192.png" width="56" height="56" alt="" />
+        <BrandIcon size={56} />
         <i />
         <Smartphone />
       </div>
@@ -29,11 +35,27 @@ export function AppFrame({ children }: { children: ReactNode }) {
       Boolean(window.nearShareDesktop?.windows),
     );
     setReady(true);
+    const viewport = window.visualViewport;
+    if (!viewport || !matchMedia("(pointer: coarse)").matches) return;
+    const refreshKeyboard = () => {
+      const field = document.activeElement;
+      const focused = field instanceof HTMLElement && field.matches("input:not([type=checkbox],[type=radio]), textarea, [contenteditable=true]");
+      document.documentElement.dataset.keyboardOpen = String(focused && window.innerHeight - viewport.height > 100);
+    };
+    viewport.addEventListener("resize", refreshKeyboard);
+    document.addEventListener("focusin", refreshKeyboard);
+    document.addEventListener("focusout", refreshKeyboard);
+    return () => {
+      viewport.removeEventListener("resize", refreshKeyboard);
+      document.removeEventListener("focusin", refreshKeyboard);
+      document.removeEventListener("focusout", refreshKeyboard);
+      delete document.documentElement.dataset.keyboardOpen;
+    };
   }, []);
   return (
     <>
       <header className="ns-title">
-        <img src="/icon-192.png" width={26} height={26} alt="" /> NearShare
+        <BrandIcon size={26} /> NearShare
         <span key={status} className="ns-status" data-status={status}>
           {status === "denied" ? "Disconnected" : status}
         </span>

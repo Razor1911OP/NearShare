@@ -1,3 +1,4 @@
+import { stageInboxFile } from "@nearshare/host/inbox-file";
 import { app, ipcMain, nativeImage, shell } from "electron";
 import { join, dirname, resolve, sep, extname } from "node:path";
 import {
@@ -9,7 +10,6 @@ import {
   stat,
   unlink,
   lstat,
-  link,
   statfs,
 } from "node:fs/promises";
 import { createReadStream } from "node:fs";
@@ -88,7 +88,7 @@ async function list(root) {
 }
 async function publish(source, dest) {
   // Never replace an existing file, even if a second request raced us.
-  await link(source, dest);
+  await stageInboxFile(source, dest);
   await unlink(source);
 }
 

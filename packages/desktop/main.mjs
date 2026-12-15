@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { dirname, join, resolve, extname, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFile } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { createReadStream } from "node:fs";
 import { once } from "node:events";
@@ -114,6 +114,10 @@ async function start() {
   tray.setToolTip("NearShare");
   tray.on("double-click", show);
 
+  if (process.platform === "win32") ipcMain.handle("nearshare:firewall", event => {
+    requireLocalWindow(event, origin);
+    return offerFirewallFix(window, origin, adminToken, port);
+  });
   const linux = process.platform === "linux";
   const autostart = join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "autostart/nearshare.desktop");
   const login = () => linux ? Boolean(config.login) : app.getLoginItemSettings().openAtLogin;
@@ -124,30 +128,7 @@ async function start() {
         message: "Stop hosting and disconnect all devices?", buttons: ["Keep hosting", "Stop hosting"], cancelId: 0 });
       if (response === 1) await switchRole(config, "choose");
     } },
-    { label: "Allow LAN access through Windows Firewall…", visible: process.platform === "win32", click: async () => {
-      let publicNetwork = false;
-      try {
-        const report = await (await fetch(origin + "/api/diagnostics", {
-          headers: { Authorization: `Bearer ${adminToken}` }, signal: AbortSignal.timeout(4000),
-        })).json();
-        publicNetwork = report.networkProfiles.some(({ profile }) => profile === "Public");
-      } catch {}
-      const { response } = await dialog.showMessageBox(window, {
-        type: publicNetwork ? "warning" : "question",
-        buttons: ["Cancel", "Allow local devices"],
-        defaultId: 0,
-        cancelId: 0,
-        message: publicNetwork ? "Windows reports a Public network." : "Allow NearShare through Windows Firewall?",
-        detail: `This permits devices on your local subnet to reach NearShare TCP port ${port}. Continue only on a network you trust.`,
-      });
-      if (response !== 1) return;
-      try {
-        await allowWindowsLan(port);
-        await dialog.showMessageBox(window, { message: `Windows Firewall allows NearShare TCP port ${port} from your local subnet.` });
-      } catch (error) {
-        dialog.showErrorBox("Firewall rule unavailable", error.message);
-      }
-    }},
+    { label: "Fix LAN connection…", visible: process.platform === "win32", click: () => offerFirewallFix(window, origin, adminToken, port) },
     { label: "Choose inbox folder…", click: async () => {
       const result = await dialog.showOpenDialog(window, { properties: ["openDirectory"], defaultPath: inbox });
       if (result.canceled) return;
@@ -218,7 +199,7 @@ function registerHistory(origin) {
   // The loopback Join server uses a different port after relaunch. Keep only
   // non-secret display preferences here, independent of the per-origin vault.
   const preferencePath = join(app.getPath("userData"), "appearance.json");
-  const keys = ["ns-inbox-prefs","ns-theme","ns-accent","ns-contrast","ns-direct"];
+  const keys = ["ns-inbox-prefs","ns-theme","ns-accent","ns-contrast","ns-direct","ns-style","ns-effects"];
   let saving = Promise.resolve();
   ipcMain.handle("nearshare:preferences",async(event,changes)=>{
     requireLocalWindow(event,origin);
@@ -419,17 +400,40 @@ async function startClient(config) {
   ]));
 }
 
-function allowWindowsLan(port) {
-  const program = process.execPath.replaceAll("'", "''");
-  const identity = createHash("sha256").update(process.execPath.toLowerCase()).digest("hex").slice(0, 12);
-  const rule = `NearShare-${port}-${identity}`;
-  const script = `$ErrorActionPreference = 'Stop'; if (-not (Get-NetFirewallRule -Name '${rule}' -ErrorAction SilentlyContinue)) { New-NetFirewallRule -Name '${rule}' -DisplayName 'NearShare TCP ${port}' -Direction Inbound -Action Allow -Protocol TCP -LocalPort ${port} -RemoteAddress LocalSubnet -Program '${program}' -Profile Any | Out-Null } else { Enable-NetFirewallRule -Name '${rule}' }`;
-  const encoded = Buffer.from(script, "utf16le").toString("base64");
-  const elevate = `$ErrorActionPreference = 'Stop'; $p = Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ArgumentList '-NoProfile -NonInteractive -EncodedCommand ${encoded}'; exit $p.ExitCode`;
-  return new Promise((resolve, reject) => {
-    execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", elevate], { windowsHide: true },
-      (error) => error ? reject(new Error("Windows did not create the rule. Confirm the administrator prompt and try again.")) : resolve());
+async function offerFirewallFix(window, origin, adminToken, port) {
+  let isPublic = false;
+  try {
+    const response = await fetch(origin + "/api/diagnostics", {
+      headers: { Authorization: "Bearer " + adminToken }, signal: AbortSignal.timeout(4000),
+    });
+    isPublic = (await response.json()).networkProfiles.some(({profile}) => profile === "Public");
+  } catch {}
+  const {response} = await dialog.showMessageBox(window,{
+    type: isPublic ? "warning" : "question",
+    message: isPublic ? "Windows reports a Public network." : "Allow NearShare on your local network?",
+    detail: "NearShare proposes two inbound rules for NearShare.exe: TCP " + port +
+      " for transfers and UDP 8788 for discovery. Each rule applies only to the local subnet on Private and Domain networks. On a trusted network, you can review your profile in Windows Settings.",
+    buttons: ["Cancel","Allow local devices","Open network settings"], cancelId:0,defaultId:0,
   });
+  if(response===2){await shell.openExternal("ms-settings:network-status");return false;}
+  if(response!==1)return false;
+  const helper=app.isPackaged ? join(process.resourcesPath,"firewall","Install-NearShareFirewall.ps1") :
+    fileURLToPath(new URL("./build/Install-NearShareFirewall.ps1",import.meta.url));
+  const ps=join(process.env.SystemRoot||"C:\\Windows","System32","WindowsPowerShell","v1.0","powershell.exe");
+  const literal = value => "'" + value.replaceAll("'","''") + "'";
+  const quotedPath = value => '"' + value + '"';
+  const args = "-NoProfile -File "+quotedPath(helper)+" -Program "+quotedPath(process.execPath)+" -TcpPort "+port;
+  const script = "$ErrorActionPreference = 'Stop'; $process = Start-Process -FilePath "+
+    literal(ps)+" -Verb RunAs -ArgumentList "+literal(args)+" -PassThru -Wait; exit $process.ExitCode";
+  try{
+    await new Promise((resolve,reject)=>execFile(ps,["-NoProfile","-Command",script],error=>error?reject(error):resolve()));
+    await dialog.showMessageBox(window,{message:"NearShare can accept local connections on supported Windows network profiles."});
+    return true;
+  }catch{
+    await dialog.showMessageBox(window,{type:"warning",message:"Could not apply the firewall rules.",
+      detail:"Check the administrator prompt and your organization's PowerShell script policy. The installer can also create rules for the default port."});
+    return false;
+  }
 }
 
 if (!app.requestSingleInstanceLock()) app.quit();

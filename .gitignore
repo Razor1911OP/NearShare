@@ -81,3 +81,6 @@ local.properties
 !packages/desktop/build/
 packages/desktop/build/*
 !packages/desktop/build/installer.nsh
+!packages/desktop/build/nearshare.ico
+!packages/desktop/build/Install-NearShareFirewall.ps1
+!packages/desktop/build/Remove-NearShareFirewall.ps1

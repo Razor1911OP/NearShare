@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld("nearShareDesktop", {
   deviceId: () => ipcRenderer.invoke("nearshare:device-id"),
   discover: () => ipcRenderer.invoke("nearshare:discover"),
   inbox: (options) => ipcRenderer.invoke("nearshare:inbox", options),
+  fixFirewall: () => ipcRenderer.invoke("nearshare:firewall"),
   revealInbox: (uploadId, relativePath) => ipcRenderer.invoke("nearshare:reveal-inbox", uploadId, relativePath),
 });
 contextBridge.exposeInMainWorld("nearShareHistory", {

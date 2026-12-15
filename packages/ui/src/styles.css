@@ -1,6 +1,8 @@
 @import "tailwindcss" source(none);
 @source "./";
 @import "tw-animate-css";
+@import "./features/shell/palettes.css";
+
 
 @custom-variant dark (&:is(.dark *));
 
@@ -665,3 +667,172 @@ gpt-eng-badge,
 @media(prefers-reduced-motion:reduce){
   *,*::before,*::after {animation-iteration-count:1!important;scroll-behavior:auto!important}
 }
+
+:root {
+  --panel-radius: 20px;
+  --panel-shadow: var(--shadow-soft);
+  --glass-blur: 0px;
+  --nav-height: 76px;
+  --nav-lift: 0px;
+  --nav-space: calc(var(--nav-height) + var(--nav-lift) + env(safe-area-inset-bottom, 0px));
+  --palette-secondary: #3a899f;
+  --palette-tertiary: #45838b;
+  --surface-tonal: color-mix(in srgb, var(--primary) 4%, var(--surface));
+  --surface-tint: color-mix(in srgb, var(--primary) 8%, var(--surface));
+  --tone-outline: color-mix(in srgb, var(--primary) 23%, var(--border));
+  --positive: #176342;
+  --signal: #755100;
+  --signal-foreground: #fff;
+  --destructive: #a72842;
+}
+:root.dark {
+  --positive: #79dfad;
+  --signal: #f5d56a;
+  --signal-foreground: #211800;
+  --destructive: #ffa4b7;
+}
+:root[data-style="glass"] {
+  --panel-radius: 26px;
+  --panel-shadow: inset 0 1px 0 rgb(255 255 255 / 20%), var(--shadow-raised);
+  --glass-blur: 15px;
+  --nav-lift: 8px;
+  --surface-tonal: color-mix(in srgb, var(--primary) 6%, var(--surface));
+}
+:root[data-effects="reduced"], :root.contrast-high { --glass-blur: 0px; }
+:root.contrast-high { --tone-outline: var(--border-strong); }
+.ns-content .surface-panel, .ns-content .surface-raised, .ns-content .surface-float {
+  background-color: var(--surface-tonal);
+  border-color: var(--tone-outline);
+  box-shadow: var(--panel-shadow);
+  backdrop-filter: none;
+}
+.ns-content .surface-panel { border-radius: var(--panel-radius); }
+.ns-content .appearance-dialog, .ns-content .pairing-dialog, .ns-content .ns-active-transfer {
+  background: var(--surface-tonal);
+  border: 1px solid var(--tone-outline);
+  box-shadow: var(--panel-shadow);
+}
+:root[data-style="glass"] .ns-content .surface-float {
+  background-color: color-mix(in srgb, var(--surface-tonal) 94%, var(--primary) 6%);
+}
+@supports (backdrop-filter: blur(12px)) {
+  :root[data-style="glass"]:not([data-effects="reduced"], .contrast-high) :is(.workspace-nav, .appearance-dialog, .pairing-dialog) {
+    background-color: color-mix(in srgb, var(--surface-tonal) 92%, transparent);
+    backdrop-filter: blur(var(--glass-blur));
+  }
+}
+.dark .ambient-field::before {
+  height: min(38rem, 80dvh);
+  background:
+    radial-gradient(70% 70% at 13% 0%, color-mix(in srgb, var(--palette-secondary) 43%, transparent), transparent),
+    radial-gradient(62% 84% at 90% 6%, color-mix(in srgb, var(--palette-tertiary) 36%, transparent), transparent);
+}
+.dark .ambient-field::after {
+  content: "";
+  pointer-events: none;
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: -1;
+  height: min(30rem, 55dvh);
+  background: radial-gradient(circle, rgb(255 255 255 / 12%) 0.6px, transparent 1px) 0 0 / 16px 16px;
+  mask-image: linear-gradient(#000, transparent);
+}
+:root:is(.contrast-high, [data-effects="reduced"]) .ambient-field::after { display: none; }
+:root.contrast-high .ambient-field::before { opacity: .27; }
+:root[data-style="glass"] .ns-skin-option[data-option="glass"],
+:root[data-style="material"] .ns-skin-option[data-option="material"] { background: var(--surface-tint); border-color: var(--primary); }
+.ns-skin-option { display: grid; gap: 2px; align-content: center; min-height: 58px; padding: 8px 12px; border: 1px solid var(--tone-outline); border-radius: 16px; }
+.ns-skin-option:focus-within { outline: 2px solid var(--ring); outline-offset: 2px; }
+.ns-skin-option small { color: var(--muted-foreground); }
+.ns-section-pill {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  border-radius: 999px;
+  background: var(--primary-soft);
+  pointer-events: none;
+  transform: translateX(var(--pill-x, 0px)) scaleX(var(--pill-scale, 1));
+  transform-origin: left top;
+  will-change: transform;
+  transition: transform 190ms cubic-bezier(.2,.72,.24,1);
+}
+.ns-section-pill-wrap {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  border-radius: inherit;
+  display: none;
+}
+.workspace-nav[data-pill-ready="true"] .ns-section-pill-wrap { display: block; }
+.workspace-nav[data-pill-ready="true"] a[aria-current="page"] { background: transparent; }
+.workspace-nav:not([data-pill-ready="true"]) a[aria-current="page"] { background: var(--primary-soft); }
+.workspace-nav {
+  isolation: isolate;
+  position: relative;
+  contain: layout paint;
+  background: var(--surface-tonal);
+  border-color: var(--tone-outline);
+}
+.workspace-nav a { z-index: 1; }
+.ns-panel-stack > [hidden] { display: none; }
+.ns-active-transfer {
+  position: relative;
+  border-radius: var(--panel-radius);
+  padding: 12px 16px;
+  background: var(--surface-tonal);
+  margin-bottom: 12px;
+}
+.ns-active-transfer .ns-transfer-toggle { display: flex; width: 100%; cursor: pointer; align-items: center; text-align: start; gap: 10px; min-height: 48px; }
+.ns-active-transfer .ns-transfer-toggle[aria-expanded=true] > svg { transform: rotate(180deg); }
+.ns-transfer-track { position: relative; height: 10px; overflow: hidden; border-radius: 99px; background: var(--surface-sunken); border: 1px solid var(--tone-outline); }
+.ns-transfer-fill { position: absolute; inset: 0; transform-origin: left; transform: scaleX(var(--progress,0)); transition: transform 160ms linear; background: var(--primary); }
+:root[data-style="glass"] .ns-transfer-fill { background: linear-gradient(0deg, var(--primary), color-mix(in srgb, var(--primary) 94%, white)); box-shadow: inset 0 1px 0 rgb(255 255 255 / 33%); }
+.ns-transfer-track[data-pending="true"] .ns-transfer-fill { transform: translateX(0) scaleX(.32); animation: ns-transfer-wait 1.4s ease-in-out infinite alternate; }
+@keyframes ns-transfer-wait { to { transform: translateX(68%) scaleX(.32) } }
+.ns-send-progress .send-choices, .ns-send-progress .send-drop-zone { display: none; }
+@media (max-width: 47.99rem) {
+  .workspace-nav {
+    position: fixed;
+    inset: auto var(--nav-lift) var(--nav-lift);
+    margin: 0;
+    min-height: var(--nav-height);
+    padding: 6px 3px max(6px,env(safe-area-inset-bottom));
+    background-color: var(--surface-tonal);
+    border-radius: 22px 22px 0 0;
+  }
+  [data-style="glass"] .workspace-nav { border-radius: 24px; border-width: 1px; box-shadow: var(--panel-shadow); }
+  .workspace-nav a { min-height: 62px; gap: 4px; }
+  .workspace-nav a svg { width: 24px; height: 24px; }
+  .app-workspace { padding-bottom: calc(var(--nav-space) + 12px); }
+  .app-workspace .send-bar { bottom: calc(var(--nav-space) + 6px); }
+  .app-workspace:has(.send-view:not([hidden])) { padding-bottom: calc(var(--nav-space) + 64px); }
+  .ns-explorer .ns-fab { bottom: calc(var(--nav-space) + 12px); }
+  :root[data-keyboard-open="true"] .workspace-nav { display: none; }
+  :root[data-keyboard-open="true"] .app-workspace { --nav-space: 0px; }
+  :root[data-keyboard-open="true"] .ns-explorer .ns-fab { display: none; }
+}
+@media (orientation: landscape) and (max-height: 520px) and (pointer: coarse) {
+  html:not(.ns-windows) .workspace-nav {
+    inset: 0 auto 0 0;
+    width: calc(62px + env(safe-area-inset-left,0px));
+    height: auto;
+    grid-template-columns: 1fr;
+    grid-template-rows: repeat(6,1fr);
+    padding: 4px 2px 4px calc(2px + env(safe-area-inset-left,0px));
+    border-radius: 0 20px 20px 0;
+  }
+  html:not(.ns-windows) .workspace-nav a { display: grid; min-height: 0; font-size: .65rem; gap: 2px; }
+  html:not(.ns-windows) .workspace-nav a svg { width: 20px; height: 20px; }
+  html:not(.ns-windows) .app-workspace { --nav-space: 0px; padding-left: calc(74px + env(safe-area-inset-left,0px)); }
+  html:not(.ns-windows) .app-workspace .send-bar { left: 74px; }
+  html:not(.ns-windows) .ns-top { margin-left: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ns-section-pill, .ns-transfer-fill { transition: none; animation: none !important; }
+}
+
+:root:is(.contrast-high, [data-effects="reduced"]) .ns-title { backdrop-filter: none; }
+:root[data-effects="reduced"].dark .ambient-field::before { opacity: .5; }

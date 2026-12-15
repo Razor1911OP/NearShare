@@ -1,5 +1,7 @@
 import { discoverHosts, hasNativeDiscovery } from "../files/native-files";
 import type { DiscoveredHost } from "../shell/platform";
+import { Capacitor } from "@capacitor/core";
+import { androidIntent, parseInvitation, type Invitation } from "./invitation";
 import { toast } from "sonner";
 import { useEffect, useRef, useState } from "react";
 import { Link2, Loader2, X, Server, Radar } from "lucide-react";
@@ -15,7 +17,7 @@ import { readInvitationQr } from "./read-invitation-qr";
 const CODE_LENGTH = 6;
 
 export function ConnectSheet() {
-  const { connectOpen, closeConnect, connect } = useTransportContext();
+  const { connectOpen, closeConnect, connect, incomingInvitation } = useTransportContext();
   const status = useNearShare((s) => s.status);
   const error = useNearShare((s) => s.error);
   const [digits, setDigits] = useState<string[]>(Array(CODE_LENGTH).fill(""));
@@ -26,22 +28,23 @@ export function ConnectSheet() {
   const [discovering, setDiscovering] = useState(false);
   const [nearby, setNearby] = useState<DiscoveredHost[] | null>(null);
   const [busy, setBusy] = useState(false);
+  const [invitation, setInvitation]=useState<Invitation>();
+  const [offerApp,setOfferApp]=useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const qrInput = useRef<HTMLInputElement>(null);
+  const cameraInput = useRef<HTMLInputElement>(null);
+  const [phone,setPhone]=useState(false);
+  useEffect(()=>setPhone(Capacitor.isNativePlatform() || /Android|iPhone/i.test(navigator.userAgent)),[]);
+  const prefill = (value:Invitation) => {
+    setInvitation(value);
+    setServer(value.url.origin);
+    setDigits(value.code.split(""));
+    setPrivateMode(value.privateMode);
+    setPrivateInvitation(value.privateMode);
+  };
   const scanQr = async (file: File) => {
-    try {
-      const invitation = new URL(await readInvitationQr(file));
-      const params = new URLSearchParams(invitation.hash.slice(1));
-      const code = params.get("code") || "";
-      const validOrigin = ["http:", "https:"].includes(invitation.protocol) && !invitation.username && !invitation.password;
-      if (!validOrigin || !/^\/join\/?$/.test(invitation.pathname) || !/^\d{6}$/.test(code)) throw new Error("Invalid invitation.");
-      setServer(invitation.origin);
-      setDigits(code.split(""));
-      setPrivateMode(params.get("private") === "1");
-      setPrivateInvitation(params.get("private") === "1");
-    } catch {
-      toast.error("No valid NearShare invitation was found in that QR image.");
-    }
+    try { prefill(parseInvitation(await readInvitationQr(file))); }
+    catch (error) { toast.error(error instanceof Error ? error.message : "No NearShare invitation was read."); }
   };
 
   const cells = useRef<(HTMLInputElement | null)[]>([]);
@@ -52,22 +55,38 @@ export function ConnectSheet() {
     if (panel && !panel.open) panel.showModal();
     const applyInvitation = (isOpening: boolean) => {
       const params = new URLSearchParams(window.location.hash.slice(1));
-      const invitation = params.get("code");
-      const validCode = invitation && /^\d{6}$/.test(invitation) ? invitation : "";
-      if (!isOpening && !validCode) return;
-      setServer(validCode ? window.location.origin : getServerBase());
+      const code = params.get("code");
+      if (!isOpening && !code) return;
       setName(makeDeviceIdentity().name);
-      setDigits(validCode ? validCode.split("") : Array(CODE_LENGTH).fill(""));
-      setPrivateMode(params.get("private") === "1");
-      setPrivateInvitation(params.get("private") === "1");
-      if (invitation) history.replaceState(null, "", location.pathname + location.search);
+      setInvitation(undefined);
+      setOfferApp(false);
+      setServer(getServerBase());
+      setDigits(Array(CODE_LENGTH).fill(""));
+      setPrivateMode(false);
+      setPrivateInvitation(false);
+      if (incomingInvitation) {
+        prefill(incomingInvitation);
+        return;
+      }
+      if (code) {
+        try {
+          const value = parseInvitation(location.href, true);
+          prefill(value);
+          setOfferApp(!params.has("web") && !Capacitor.isNativePlatform() && /Android/i.test(navigator.userAgent));
+        } catch(error) {
+          toast.error(error instanceof Error ? error.message : "Invalid invitation.");
+        } finally {
+          history.replaceState(null, "", location.pathname);
+        }
+        return;
+      }
       requestAnimationFrame(() => cells.current[0]?.focus());
     };
     const onHashChange = () => applyInvitation(false);
     applyInvitation(true);
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
-  }, [connectOpen]);
+  }, [connectOpen, incomingInvitation]);
 
   useEffect(() => {
     if (!connectOpen || !hasNativeDiscovery()) return;
@@ -131,7 +150,7 @@ export function ConnectSheet() {
               <div className="min-w-0">
                 <h3 className="text-lg font-semibold tracking-tight">Connect to host</h3>
                 <p className="mt-0.5 text-xs text-muted-foreground">
-                  Enter the 6-digit code shown on your NearShare host
+                  {invitation ? "Join "+(invitation.name||invitation.url.host)+"?" : "Enter the 6-digit code shown on your NearShare host"}
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -177,19 +196,24 @@ export function ConnectSheet() {
               </p>
             )}
 
-            <Action variant="primary" className="min-h-12 w-full" onClick={submit} disabled={code.length !== CODE_LENGTH || busy}>
+            {offerApp && invitation && <a className="mb-2 flex min-h-12 items-center justify-center rounded-full bg-primary px-4 text-sm font-semibold text-primary-foreground" href={androidIntent(invitation)}>Open in NearShare Android</a>}
+            <Action variant={offerApp?"quiet":"primary"} className="min-h-12 w-full" onClick={submit} disabled={code.length !== CODE_LENGTH || busy}>
               {busy && <Loader2 className="h-4 w-4 motion-safe:animate-spin" />}
-              {busy ? "Pairing…" : "Pair device"}
+              {busy ? "Pairing…" : offerApp ? "Join in browser" : "Pair device"}
             </Action>
             <div className="mt-2 flex flex-wrap gap-2">
-            <Action size="sm" className="min-h-12" onClick={() => qrInput.current?.click()}>Scan host QR</Action>
-            <input ref={qrInput} type="file" accept="image/*" capture="environment" className="hidden"
+            {phone && <Action size="sm" className="min-h-12" onClick={()=>cameraInput.current?.click()}>Scan with camera</Action>}
+            <input ref={cameraInput} type="file" accept="image/*" capture="environment" className="hidden"
+              onChange={event=>{const file=event.target.files?.[0];if(file)void scanQr(file);event.target.value="";}} />
+            <Action size="sm" className="min-h-12" onClick={() => qrInput.current?.click()}>Choose QR image</Action>
+            <input ref={qrInput} type="file" accept="image/*" className="hidden"
               onChange={(event) => {
                 const file = event.target.files?.[0];
                 if (file) void scanQr(file);
                 event.target.value = "";
               }} />
             </div>
+            {phone && <p className="mt-2 text-xs text-muted-foreground">Your camera or Google Lens can also open a NearShare invitation.</p>}
             {(discovering || nearby) && <section className="mt-4" aria-label="Nearby hosts">
               <h4 className="text-sm font-semibold">Nearby hosts</h4>
               {discovering && <p role="status" className="ns-discover mt-1 text-sm text-muted-foreground">Looking for hosts on this network…</p>}
@@ -203,7 +227,7 @@ export function ConnectSheet() {
               <summary className="flex min-h-12 cursor-pointer items-center text-sm font-semibold">Advanced connection settings</summary>
               <div className="grid gap-2">
                 <Field label="Host address" icon={Server}>
-                  <input value={server} onChange={(event) => setServer(event.target.value)} placeholder={serverLabel()}
+                  <input value={server} onChange={(event) => { setServer(event.target.value);setInvitation(undefined);setOfferApp(false); }} placeholder={serverLabel()}
                     aria-label="Host address" className="min-w-0 bg-transparent text-base outline-none" />
                 </Field>
                 <Field label="This device is called" icon={Link2}>

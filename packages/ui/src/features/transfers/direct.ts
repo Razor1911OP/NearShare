@@ -43,6 +43,7 @@ export function showProgress(msg: HostMessage, local = false) {
     .upsertTransfer({
       id,
       bytes: msg.total,
+      phase: msg.received >= msg.total ? "verifying" : "receiving",
       progress: msg.total ? msg.received / msg.total : 0,
       fileName: msg.name ?? "Incoming files",
       state: "active",

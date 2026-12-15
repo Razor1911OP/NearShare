@@ -8,6 +8,7 @@ import { ThemeProvider } from '@/features/shell/use-theme';
 export const metadata: Metadata = {
   title: 'NearShare — Local devices, one shared surface',
   description: 'Share files, clipboard and notes across your local network.',
+  manifest: "/nearshare.webmanifest",
   icons: { icon: '/favicon.png', apple: '/apple-touch-icon.png' },
 };
 

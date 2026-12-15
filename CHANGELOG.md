@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.0-preview.1 · Local review
+
+- Added independent Material and Glass styles, 12 palettes, Android wallpaper colors, and reduced background effects.
+- Replaced tab layout animation with a single transform-driven indicator and expanded mobile navigation.
+- Added a top transfer card with real progress and outgoing pause and cancel.
+- Rebuilt launcher, desktop, and web icons from shared artwork. Android can switch launcher icons with Style.
+- Added copyable local invitations and an Android app link with an explicit confirmation. QR image and manual pairing remain available.
+- Added scoped Windows firewall consent and a verified inbox copy fallback. Android detects changes to a native file source during transfer.
+
 ## 0.3.0 · 2026-12-14
 
 - Added NearShare Direct negotiation over paired sockets, concurrent sends and receives, bounded positional writes, per-file SHA-256, recipient confirmation and automatic native inbox saving. Standard transfers remain available in browsers.

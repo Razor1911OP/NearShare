@@ -1,13 +1,5 @@
-import {
-  readFile,
-  writeFile,
-  unlink,
-  rename,
-  mkdir,
-  link,
-  lstat,
-  realpath,
-} from "node:fs/promises";
+import { stageInboxFile } from "./inbox-file.mjs";
+import { readFile, writeFile, unlink, rename, mkdir, lstat, realpath } from "node:fs/promises";
 import { join, basename, dirname, sep, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { safePath } from "@nearshare/shared/paths";
@@ -86,7 +78,7 @@ export function registerInbox(fastify, inbox, history) {
         (data.removed ??= []).push({ ...item, trash: basename(dest) });
       }
       const tmp = join(dirname(manifest), randomUUID() + ".tmp");
-      await link(source, dest);
+      await stageInboxFile(source, dest);
       try {
         await writeFile(tmp, JSON.stringify(data, null, 2), { flag: "wx", flush: true });
         await rename(tmp, manifest);
@@ -106,16 +98,14 @@ export function registerInbox(fastify, inbox, history) {
       await unlink(source);
       return { ok: true };
     } catch (error) {
-      return reply
-        .code(409)
-        .send({
-          error:
-            error.code === "EEXIST"
-              ? "That name is already taken."
-              : error.code
-                ? "Unable to change this file. Check folder permissions and close any open copies."
-                : error.message,
-        });
+      return reply.code(409).send({
+        error:
+          error.code === "EEXIST"
+            ? "That name is already taken."
+            : error.code
+              ? "Unable to change this file. Check folder permissions and close any open copies."
+              : error.message,
+      });
     } finally {
       busy.delete(uploadId);
     }

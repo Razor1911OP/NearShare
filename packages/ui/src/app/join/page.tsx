@@ -1,6 +1,6 @@
 "use client";
 
-import { Startup } from "@/features/shell/app-frame";
+import { BrandIcon, Startup } from "@/features/shell/app-frame";
 import { Radio, LogIn, MonitorUp, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -43,7 +43,7 @@ function JoinLanding() {
   return <main className="ambient-field grid min-h-dvh place-items-center p-4">
     <div className="fixed right-4 top-4"><AppearanceButton /></div>
     <section className="surface-panel w-full max-w-lg rounded-3xl p-6 sm:p-8">
-      <img src="/icon-192.png" width={52} height={52} alt="" className="mb-5 rounded-2xl" />
+      <BrandIcon size={52} className="mb-5 rounded-2xl" />
       <h1 className="text-2xl font-semibold">NearShare</h1>
       <p className="mt-2 text-sm text-muted-foreground">Share files with devices on your local network.</p>
       {error && <p role="alert" className="mt-3 text-sm text-destructive">{error}</p>}
