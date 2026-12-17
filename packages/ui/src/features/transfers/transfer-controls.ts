@@ -2,7 +2,9 @@ const uploads = new Map<string, AbortController>();
 
 export function controlUpload(id: string, controller: AbortController) {
   uploads.set(id, controller);
-  return () => { uploads.delete(id); };
+  return () => {
+    if (uploads.get(id) === controller) uploads.delete(id);
+  };
 }
 
 export function canStopUpload(id: string) {

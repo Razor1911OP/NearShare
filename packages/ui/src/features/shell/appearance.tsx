@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useRef } from "react";
+import { useId, useRef, type CSSProperties } from "react";
 import { Check, Monitor, Moon, Palette, Sun, X } from "lucide-react";
 import { toast } from "sonner";
 import { Pill } from "./app-frame";
@@ -50,9 +50,10 @@ export function AppearanceButton() {
                       .catch(() => toast.error("Could not switch the launcher icon."));
                   }}
                 />
-                <span className="capitalize font-medium">{style}</span>
+                <span className="ns-style-preview" aria-hidden><i /><i /><i /></span>
+                <span className="font-semibold">{style === "material" ? "Material 3" : "Liquid Glass"}</span>
                 <small>
-                  {style === "material" ? "Tonal, solid surfaces" : "Translucent, softly lit"}
+                  {style === "material" ? "Solid tonal surfaces" : "Frosted surfaces and light"}
                 </small>
               </label>
             ))}
@@ -67,7 +68,7 @@ export function AppearanceButton() {
           <legend className="mb-2 text-sm font-semibold">Palette</legend>
           <div className="grid grid-cols-2 gap-2 min-[450px]:grid-cols-3">
             {accents.map((accent) => (
-              <label key={accent} className="accent-option" data-swatch={accent}>
+              <label key={accent} className="accent-option ns-palette-option" data-swatch={accent}>
                 <input
                   className="sr-only"
                   type="radio"
@@ -75,14 +76,20 @@ export function AppearanceButton() {
                   checked={appearance.accent === accent}
                   onChange={() => update({ accent })}
                 />
-                <span className="accent-swatch" aria-hidden>
-                  {appearance.accent === accent && <Check size={14} />}
+                <span className="ns-palette-colors" aria-hidden>
+                  <i /><i /><i /><i /><i />
                 </span>
-                <span className="capitalize">{accent}</span>
+                <span className="ns-palette-label">
+                  <span className="capitalize">{accent}</span>
+                  {appearance.accent === accent && <Check size={16} aria-hidden />}
+                </span>
               </label>
             ))}
             {wallpaper && (
-              <label className="accent-option col-span-full">
+              <label
+                className="accent-option col-span-full"
+                style={{ "--accent-light": wallpaper.light, "--accent-dark": wallpaper.dark } as CSSProperties}
+              >
                 <input
                   className="sr-only"
                   type="radio"
@@ -90,7 +97,7 @@ export function AppearanceButton() {
                   checked={appearance.accent === "wallpaper"}
                   onChange={() => update({ accent: "wallpaper" })}
                 />
-                <span className="accent-swatch" style={{ background: wallpaper.light }} aria-hidden>
+                <span className="accent-swatch" aria-hidden>
                   {appearance.accent === "wallpaper" && <Check size={14} />}
                 </span>
                 Auto from wallpaper

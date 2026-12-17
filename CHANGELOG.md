@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.0-preview.4 · Local review
+
+- Reworked Material 3 and Liquid Glass for the shared Windows, Android and web UI. Slate, Orange, Purple and Rose use the supplied color boards. All 12 palettes have five-color previews and coordinated light and dark surfaces.
+- Added a direction-aware sliding indicator that stretches and settles in Liquid Glass. Rapid selection changes retarget the same pill, and system reduced motion makes selection immediate.
+- Added live QR scanning for Electron, Android and compatible browser sessions, with inline retry feedback and the existing offline QR decoder. Pairing still requires a separate confirmation.
+- Fixed the landscape navigation rail and tied Android navigation visibility to the native keyboard state.
+- Fixed Pause and Cancel after resuming an upload under the same transfer ID.
+
 ## 0.4.0-preview.3 · Local review
 
 - Apply client revocation to uploads already being received or assembled. Keep acknowledged resumable chunks and discard incomplete legacy multipart uploads.

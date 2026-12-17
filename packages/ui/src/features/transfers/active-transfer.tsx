@@ -20,7 +20,6 @@ export function ActiveTransfer() {
   const active = useNearShare(
     useShallow((state) => state.transfers.filter((transfer) => transfer.state === "active")),
   );
-  const [stopping, setStopping] = useState<string>();
   const [expanded,setExpanded]=useState(false);
   const detailsId=useId();
   if (!active.length) return null;
@@ -91,22 +90,14 @@ export function ActiveTransfer() {
               <div className="flex gap-2">
                 <Action
                   className="min-h-12"
-                  disabled={row.id === stopping}
-                  onClick={() => {
-                    setStopping(row.id);
-                    stopUpload(row.id, "pause");
-                  }}
+                  onClick={() => stopUpload(row.id, "pause")}
                 >
                   Pause
                 </Action>
                 <Action
                   className="min-h-12"
                   variant="ghost"
-                  disabled={row.id === stopping}
-                  onClick={() => {
-                    setStopping(row.id);
-                    stopUpload(row.id, "cancel");
-                  }}
+                  onClick={() => stopUpload(row.id, "cancel")}
                 >
                   Cancel
                 </Action>

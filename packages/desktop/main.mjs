@@ -383,6 +383,26 @@ async function startClient(config) {
   window = new BrowserWindow({ ...windowsChrome, width: 1140, height: 760, icon, show: !process.argv.includes("--hidden"),
     webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, backgroundThrottling: false, preload: fileURLToPath(new URL("./preload.cjs", import.meta.url)) },
   });
+  const clientWindow = window;
+  const session = clientWindow.webContents.session;
+  session.setPermissionCheckHandler((_contents, permission) =>
+    permission !== "media" && permission !== "display-capture");
+  session.setPermissionRequestHandler((contents, permission, callback, details) => {
+    if (permission === "display-capture") return callback(false);
+    if (permission !== "media") return callback(true);
+    if (contents !== clientWindow.webContents || !details.isMainFrame ||
+        details.mediaTypes?.length !== 1 || details.mediaTypes[0] !== "video" ||
+        !URL.canParse(details.requestingUrl) ||
+        new URL(details.requestingUrl).origin !== origin) return callback(false);
+    void dialog.showMessageBox(clientWindow, {
+      type: "question",
+      message: "Use the camera to scan a NearShare QR code?",
+      detail: "NearShare turns off the camera when a code is read or you close the preview.",
+      buttons: ["Cancel", "Use camera"],
+      defaultId: 1,
+      cancelId: 0,
+    }).then(({ response }) => callback(response === 1), () => callback(false));
+  });
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   window.webContents.on("will-navigate", (event, url) => {
     if (new URL(url).origin !== origin) event.preventDefault();

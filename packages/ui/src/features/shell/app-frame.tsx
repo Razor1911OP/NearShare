@@ -37,15 +37,34 @@ export function AppFrame({ children }: { children: ReactNode }) {
     setReady(true);
     const viewport = window.visualViewport;
     if (!viewport || !matchMedia("(pointer: coarse)").matches) return;
+    const heights = new Map<string, number>();
+    let nativeKeyboard: boolean | undefined;
     const refreshKeyboard = () => {
       const field = document.activeElement;
-      const focused = field instanceof HTMLElement && field.matches("input:not([type=checkbox],[type=radio]), textarea, [contenteditable=true]");
-      document.documentElement.dataset.keyboardOpen = String(focused && window.innerHeight - viewport.height > 100);
+      const focused = field instanceof HTMLElement && field.matches(
+        'input:not([type=checkbox],[type=radio],[type=file],[readonly]), textarea:not([readonly]), [contenteditable=true]',
+      );
+      const orientation = screen.orientation?.type ?? (screen.width > screen.height ? "landscape" : "portrait");
+      const height = Math.max(heights.get(orientation) ?? 0, window.innerHeight);
+      heights.set(orientation, height);
+      // Some Android WebViews resize the layout viewport as well as the visual viewport.
+      const visible = nativeKeyboard ?? (focused && viewport.scale <= 1.05 && height - viewport.height > 100);
+      document.documentElement.dataset.keyboardOpen = String(visible);
     };
+    const onNativeKeyboard = (event: Event) => {
+      if (!(event instanceof CustomEvent) || typeof event.detail !== "boolean") return;
+      nativeKeyboard = event.detail;
+      refreshKeyboard();
+    };
+    refreshKeyboard();
+    window.addEventListener("resize", refreshKeyboard);
+    window.addEventListener("nearshare:keyboard", onNativeKeyboard);
     viewport.addEventListener("resize", refreshKeyboard);
     document.addEventListener("focusin", refreshKeyboard);
     document.addEventListener("focusout", refreshKeyboard);
     return () => {
+      window.removeEventListener("resize", refreshKeyboard);
+      window.removeEventListener("nearshare:keyboard", onNativeKeyboard);
       viewport.removeEventListener("resize", refreshKeyboard);
       document.removeEventListener("focusin", refreshKeyboard);
       document.removeEventListener("focusout", refreshKeyboard);

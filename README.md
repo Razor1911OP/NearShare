@@ -6,6 +6,8 @@ NearShare shares files, clipboard text and notes over the LAN. Fastify serves th
 
 [Release and installers](https://github.com/Razor1911OP/NearShare/releases/tag/v0.3.0) · [Verification and performance](docs/verification-0.3.0.md)
 
+The local [0.4.0-preview.4 review](docs/verification-0.4.0-preview.4.md) includes screenshots and Windows and Android test results. Open **Appearance** and choose **Material 3** or **Liquid Glass**. The palette, light or dark mode, and accessibility preferences are independent.
+
 Choose **Host a session** on Windows. On the other device, choose **Join a session**, scan the QR or type the code and approve the request on Windows. Select the device under **Send**. Two connected native apps negotiate **Direct** by default. Turn it off in Settings to use Standard for new transfers. Browser sessions always use Standard.
 
 Direct starts writing incoming ranges to a temporary destination while the sender is still sending. It keeps a host archive for History and resume. A sender sees confirmation after a receiving app finishes checking the saved files. When Windows is the host, the selected host inbox is the destination. A Windows client stores downloads under `Downloads/NearShare/<transfer ID>`. Android uses an app-private inbox. Use **Open with** or **Save a copy** before uninstalling the Android app. Only accept files from devices you trust.
@@ -54,7 +56,7 @@ pnpm --filter @nearshare/mobile ios
 
 Sync builds the client-only static export and generates the platform project if needed. For Android, use JDK 21, SDK Platform 36 and Build Tools 35.0.0. Build with Android Studio or run `gradlew.bat :app:assembleDebug` in `packages/mobile/android`. The debug APK is at `app/build/outputs/apk/debug/app-debug.apk`. For iOS, use macOS and a Capacitor 8-compatible Xcode version. Set the local-network usage description in Xcode and configure local networking for HTTP LAN hosts. Archive and sign in Xcode.
 
-Choose a nearby host or scan its QR, then complete pairing. **Advanced connection settings** accepts a manual address. Android's native document picker reads seekable files in chunks and uses a temporary cache copy for providers that do not support seeking. Share-sheet imports also use the cache. If a provider removes a saved file or its permission, select it again to resend.
+Choose a nearby host or scan its QR, then complete pairing. The Android live scanner asks for camera access when opened. You can also choose an existing QR image or enter the pairing code. **Advanced connection settings** accepts a manual address. Android's native document picker reads seekable files in chunks and uses a temporary cache copy for providers that do not support seeking. Share-sheet imports also use the cache. If a provider removes a saved file or its permission, select it again to resend.
 
 **0.3.0 platform status** Windows can host or join. Android, plain web and iOS are Join-only. Native Android hosting and browser Lite hosting are pending. The iOS project is configured, with physical-device testing pending.
 

@@ -1,83 +1,131 @@
-:root[data-accent="cyan"], [data-swatch="cyan"] {
+:root, :root[data-accent="cyan"],
+[data-swatch="cyan"] {
   --accent-light: #00616d;
   --accent-dark: #71dce8;
+  --palette-seed: #2eb9d0;
   --palette-secondary: #3a899f;
   --palette-tertiary: #45838b;
+  --palette-ink: #101b20;
+  --palette-paper: #eff8fa;
 }
 
-:root[data-accent="orange"], [data-swatch="orange"] {
-  --accent-light: #a13d05;
-  --accent-dark: #ffae72;
-  --palette-secondary: #9c6b39;
-  --palette-tertiary: #a76056;
+:root[data-accent="orange"],
+[data-swatch="orange"] {
+  --accent-light: #a43a13;
+  --accent-dark: #ff9d7e;
+  --palette-seed: #ff6129;
+  --palette-secondary: #fc3b00;
+  --palette-tertiary: #ff7145;
+  --palette-ink: #000000;
+  --palette-paper: #ffffff;
 }
 
-:root[data-accent="green"], [data-swatch="green"] {
+:root[data-accent="green"],
+[data-swatch="green"] {
   --accent-light: #176342;
   --accent-dark: #79dfad;
+  --palette-seed: #4cbf88;
   --palette-secondary: #75904e;
   --palette-tertiary: #537e93;
+  --palette-ink: #111d17;
+  --palette-paper: #f0f8f3;
 }
 
-:root[data-accent="purple"], [data-swatch="purple"] {
-  --accent-light: #6741bd;
-  --accent-dark: #c7adff;
-  --palette-secondary: #6e789f;
-  --palette-tertiary: #9e6387;
+:root[data-accent="purple"],
+[data-swatch="purple"] {
+  --accent-light: #7722ba;
+  --accent-dark: #d7aeff;
+  --palette-seed: #9d14ff;
+  --palette-secondary: #670707;
+  --palette-tertiary: #c858c6;
+  --palette-ink: #120917;
+  --palette-paper: #ffffff;
 }
 
-:root[data-accent="red"], [data-swatch="red"] {
+:root[data-accent="red"],
+[data-swatch="red"] {
   --accent-light: #a52644;
   --accent-dark: #ffa4b7;
+  --palette-seed: #e44868;
   --palette-secondary: #ac6c46;
   --palette-tertiary: #9b577b;
+  --palette-ink: #201217;
+  --palette-paper: #fff4f5;
 }
 
-:root[data-accent="yellow"], [data-swatch="yellow"] {
+:root[data-accent="yellow"],
+[data-swatch="yellow"] {
   --accent-light: #795300;
   --accent-dark: #f5d56a;
+  --palette-seed: #e8b842;
   --palette-secondary: #7c843e;
   --palette-tertiary: #9d6234;
+  --palette-ink: #1d180d;
+  --palette-paper: #fff8e8;
 }
 
-:root[data-accent="indigo"], [data-swatch="indigo"] {
+:root[data-accent="indigo"],
+[data-swatch="indigo"] {
   --accent-light: #344da4;
   --accent-dark: #afbdff;
+  --palette-seed: #647ce4;
   --palette-secondary: #677eaa;
   --palette-tertiary: #64538b;
+  --palette-ink: #13192b;
+  --palette-paper: #f2f5ff;
 }
 
-:root[data-accent="teal"], [data-swatch="teal"] {
+:root[data-accent="teal"],
+[data-swatch="teal"] {
   --accent-light: #006054;
   --accent-dark: #73dfc6;
+  --palette-seed: #35b69d;
   --palette-secondary: #42838c;
   --palette-tertiary: #59884d;
+  --palette-ink: #101d1a;
+  --palette-paper: #eff9f6;
 }
 
-:root[data-accent="rose"], [data-swatch="rose"] {
-  --accent-light: #952c61;
-  --accent-dark: #ffaed5;
-  --palette-secondary: #b16a74;
-  --palette-tertiary: #8c5685;
+:root[data-accent="rose"],
+[data-swatch="rose"] {
+  --accent-light: #a42658;
+  --accent-dark: #f8a0c5;
+  --palette-seed: #c02d68;
+  --palette-secondary: #f46aa0;
+  --palette-tertiary: #bcd4fc;
+  --palette-ink: #14171b;
+  --palette-paper: #ffffff;
 }
 
-:root[data-accent="slate"], [data-swatch="slate"] {
-  --accent-light: #3d5571;
-  --accent-dark: #bbd0ea;
-  --palette-secondary: #537481;
-  --palette-tertiary: #775d76;
+:root[data-accent="slate"],
+[data-swatch="slate"] {
+  --accent-light: #354b60;
+  --accent-dark: #b8d0de;
+  --palette-seed: #7394ac;
+  --palette-secondary: #354b60;
+  --palette-tertiary: #b8d0de;
+  --palette-ink: #101820;
+  --palette-paper: #f0f5f7;
 }
 
-:root[data-accent="lime"], [data-swatch="lime"] {
+:root[data-accent="lime"],
+[data-swatch="lime"] {
   --accent-light: #416000;
   --accent-dark: #c8e581;
+  --palette-seed: #9cc948;
   --palette-secondary: #7e8348;
   --palette-tertiary: #5a8859;
+  --palette-ink: #181c10;
+  --palette-paper: #f7f9ec;
 }
 
-:root[data-accent="copper"], [data-swatch="copper"] {
+:root[data-accent="copper"],
+[data-swatch="copper"] {
   --accent-light: #874720;
   --accent-dark: #ffba94;
+  --palette-seed: #c68054;
   --palette-secondary: #8f6d55;
   --palette-tertiary: #9f5349;
+  --palette-ink: #201710;
+  --palette-paper: #fff5ee;
 }

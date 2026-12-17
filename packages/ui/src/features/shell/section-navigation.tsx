@@ -12,6 +12,26 @@ export const sections = [
 export type Section = (typeof sections)[number][0];
 
 type Position = { x: number; y: number; scaleX: number; scaleY: number };
+type ShapeFrame = Position & { offset: number };
+const restingShape: Position = { x: 0, y: 0, scaleX: 1, scaleY: 1 };
+
+function transform({ x, y, scaleX, scaleY }: Position, unit: "px" | "%" = "px") {
+  return `translate3d(${x}${unit},${y}${unit},0) scale(${scaleX},${scaleY})`;
+}
+
+function currentShape(animation: Animation, frames: ShapeFrame[]): Position {
+  const progress = animation.effect?.getComputedTiming().progress ?? 0;
+  const index = frames.findIndex((frame) => frame.offset >= progress);
+  const end = frames[index];
+  const start = frames[index - 1];
+  if (!start || !end) return end ?? restingShape;
+  const fraction = (progress - start.offset) / (end.offset - start.offset);
+  const interpolate = (from: number, to: number) => from + (to - from) * fraction;
+  return {
+    x: interpolate(start.x, end.x), y: interpolate(start.y, end.y),
+    scaleX: interpolate(start.scaleX, end.scaleX), scaleY: interpolate(start.scaleY, end.scaleY),
+  };
+}
 
 export const SectionNavigation = memo(function SectionNavigation({
   current,
@@ -22,21 +42,19 @@ export const SectionNavigation = memo(function SectionNavigation({
 }) {
   const bar = useRef<HTMLElement>(null);
   const indicator = useRef<HTMLSpanElement>(null);
+  const lens = useRef<HTMLSpanElement>(null);
   const positions = useRef(new Map<Section, Position>());
   const active = useRef(current);
-
-  function positionIndicator(section: Section) {
-    const position = positions.current.get(section);
-    if (!position || !indicator.current) return;
-    const { x, y, scaleX, scaleY } = position;
-    indicator.current.style.transform = `translate3d(${x}px,${y}px,0) scale(${scaleX},${scaleY})`;
-  }
+  const motion = useRef<MediaQueryList>(null);
+  const deformation = useRef<{ animation: Animation; frames: ShapeFrame[] }>(null);
 
   useLayoutEffect(() => {
     const container = bar.current;
     const pill = indicator.current;
     if (!container || !pill) return;
     const links = [...container.querySelectorAll<HTMLAnchorElement>("a")];
+    const preference = matchMedia("(prefers-reduced-motion: reduce)");
+    motion.current = preference;
     let cancelled = false;
     function measure() {
       if (cancelled || !container || !pill) return;
@@ -56,30 +74,77 @@ export const SectionNavigation = memo(function SectionNavigation({
             scaleY: link.offsetHeight / height,
           });
       });
-      positionIndicator(active.current);
+      const position = positions.current.get(active.current);
+      if (!position) return;
+      const target = transform(position);
+      if (pill.style.transform !== target) {
+        // A resize can turn the bottom bar into a vertical rail.
+        pill.getAnimations().forEach((animation) => animation.cancel());
+        deformation.current?.animation.cancel();
+        pill.style.transform = target;
+        pill.getAnimations().forEach((animation) => animation.finish());
+      }
       container.dataset.pillReady = "true";
     }
+    const reduce = () => {
+      if (preference.matches) deformation.current?.animation.cancel();
+    };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(container);
     links.forEach((link) => observer.observe(link));
     void document.fonts.ready.then(measure);
+    preference.addEventListener("change", reduce);
     return () => {
       cancelled = true;
       observer.disconnect();
+      preference.removeEventListener("change", reduce);
+      deformation.current?.animation.cancel();
     };
   }, []);
 
   useLayoutEffect(() => {
+    const previous = positions.current.get(active.current);
+    const next = positions.current.get(current);
     active.current = current;
-    positionIndicator(current);
+    if (!next || !indicator.current || !lens.current) return;
+    indicator.current.style.transform = transform(next);
+    if (!previous || previous === next || motion.current?.matches) return;
+    const dx = next.x - previous.x;
+    const dy = next.y - previous.y;
+    const horizontal = Math.abs(dx) >= Math.abs(dy);
+    const stretch = document.documentElement.dataset.style === "glass" ? 0.13 : 0.055;
+    const direction = Math.sign(horizontal ? dx : dy);
+    const shape = (amount: number, shift: number): Position => ({
+      x: horizontal ? shift * direction : 0,
+      y: horizontal ? 0 : shift * direction,
+      scaleX: horizontal ? 1 + amount : 1 - amount * 0.55,
+      scaleY: horizontal ? 1 - amount * 0.55 : 1 + amount,
+    });
+    // Start from the current shape without reading tab geometry on selection.
+    const moving = deformation.current;
+    const start = moving?.animation.playState === "running"
+      ? currentShape(moving.animation, moving.frames) : restingShape;
+    moving?.animation.cancel();
+    const frames = [
+      { ...start, offset: 0 },
+      { ...shape(stretch, 3), offset: 0.32 },
+      { ...shape(-stretch * 0.23, 0), offset: 0.76 },
+      { ...restingShape, offset: 1 },
+    ];
+    const animation = lens.current.animate(
+      frames.map((frame) => ({ transform: transform(frame, "%"), offset: frame.offset })),
+      { duration: 245, easing: "cubic-bezier(.2,.66,.26,1)" },
+    );
+    deformation.current = { animation, frames };
   }, [current]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     const directions = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"];
     if (!directions.includes(event.key) || !(event.target instanceof HTMLAnchorElement)) return;
     const links = Array.from(event.currentTarget.querySelectorAll("a"));
-    const offset = event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 1;
+    const rtl = getComputedStyle(event.currentTarget).direction === "rtl";
+    const offset = event.key === "ArrowUp" || event.key === (rtl ? "ArrowRight" : "ArrowLeft") ? -1 : 1;
     const next =
       event.key === "Home"
         ? links[0]
@@ -94,7 +159,9 @@ export const SectionNavigation = memo(function SectionNavigation({
   return (
     <nav ref={bar} className="workspace-nav" aria-label="Sections" onKeyDown={onKeyDown}>
       <span className="ns-section-pill-wrap" aria-hidden>
-        <span className="ns-section-pill" ref={indicator} />
+        <span className="ns-section-pill" ref={indicator}>
+          <span className="ns-section-lens" ref={lens} />
+        </span>
       </span>
       {sections.map(([key, label, Icon]) => (
         <a

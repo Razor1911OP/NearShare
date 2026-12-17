@@ -2,8 +2,7 @@ import { discoverHosts, hasNativeDiscovery } from "../files/native-files";
 import type { DiscoveredHost } from "../shell/platform";
 import { Capacitor } from "@capacitor/core";
 import { androidIntent, parseInvitation, type Invitation } from "./invitation";
-import { toast } from "sonner";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link2, Loader2, X, Server, Radar } from "lucide-react";
 import { Action } from "@/components/ns/action";
 import { AppearanceButton } from "@/features/shell/appearance";
@@ -13,6 +12,7 @@ import { getServerBase, serverLabel } from "../nearshare/server-url";
 import { makeDeviceIdentity } from "../nearshare/protocol";
 import { ConnectionDiagnostics } from "./connection-diagnostics";
 import { readInvitationQr } from "./read-invitation-qr";
+import { QrCamera } from "./qr-camera";
 
 const CODE_LENGTH = 6;
 
@@ -28,23 +28,54 @@ export function ConnectSheet() {
   const [discovering, setDiscovering] = useState(false);
   const [nearby, setNearby] = useState<DiscoveredHost[] | null>(null);
   const [busy, setBusy] = useState(false);
+  const [readingQr, setReadingQr] = useState(false);
+  const [cameraOpen, setCameraOpen] = useState(false);
+  const [canStreamCamera, setCanStreamCamera] = useState(false);
+  const [invitationError, setInvitationError] = useState("");
   const [invitation, setInvitation]=useState<Invitation>();
   const [offerApp,setOfferApp]=useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const qrInput = useRef<HTMLInputElement>(null);
   const cameraInput = useRef<HTMLInputElement>(null);
+  const scanAttempt = useRef(0);
   const [phone,setPhone]=useState(false);
-  useEffect(()=>setPhone(Capacitor.isNativePlatform() || /Android|iPhone/i.test(navigator.userAgent)),[]);
-  const prefill = (value:Invitation) => {
+  useEffect(() => {
+    const native = Capacitor.isNativePlatform();
+    setPhone(native || /Android|iPhone/i.test(navigator.userAgent));
+    setCanStreamCamera((!native || Capacitor.getPlatform() === "android") &&
+      typeof navigator.mediaDevices?.getUserMedia === "function");
+  }, []);
+  const prefill = useCallback((value:Invitation) => {
     setInvitation(value);
     setServer(value.url.origin);
     setDigits(value.code.split(""));
     setPrivateMode(value.privateMode);
     setPrivateInvitation(value.privateMode);
-  };
+  }, []);
+  const readLiveQr = useCallback((text: string) => {
+    setCameraOpen(false);
+    try { prefill(parseInvitation(text)); }
+    catch (error) {
+      setInvitationError(error instanceof Error ? error.message : "Could not read the invitation.");
+    }
+  }, [prefill]);
   const scanQr = async (file: File) => {
-    try { prefill(parseInvitation(await readInvitationQr(file))); }
-    catch (error) { toast.error(error instanceof Error ? error.message : "No NearShare invitation was read."); }
+    const attempt = ++scanAttempt.current;
+    setReadingQr(true);
+    setInvitationError("");
+    try {
+      const text = await readInvitationQr(file).catch(() => {
+        throw new Error("No QR code found. Try a clearer image or enter the 6-digit code.");
+      });
+      const value = parseInvitation(text);
+      if (scanAttempt.current === attempt) prefill(value);
+    } catch (error) {
+      if (scanAttempt.current === attempt) {
+        setInvitationError(error instanceof Error ? error.message : "Could not read the invitation.");
+      }
+    } finally {
+      if (scanAttempt.current === attempt) setReadingQr(false);
+    }
   };
 
   const cells = useRef<(HTMLInputElement | null)[]>([]);
@@ -57,6 +88,10 @@ export function ConnectSheet() {
       const params = new URLSearchParams(window.location.hash.slice(1));
       const code = params.get("code");
       if (!isOpening && !code) return;
+      scanAttempt.current++;
+      setReadingQr(false);
+      setCameraOpen(false);
+      setInvitationError("");
       setName(makeDeviceIdentity().name);
       setInvitation(undefined);
       setOfferApp(false);
@@ -74,7 +109,7 @@ export function ConnectSheet() {
           prefill(value);
           setOfferApp(!params.has("web") && !Capacitor.isNativePlatform() && /Android/i.test(navigator.userAgent));
         } catch(error) {
-          toast.error(error instanceof Error ? error.message : "Invalid invitation.");
+          setInvitationError(error instanceof Error ? error.message : "Invalid invitation.");
         } finally {
           history.replaceState(null, "", location.pathname);
         }
@@ -85,8 +120,11 @@ export function ConnectSheet() {
     const onHashChange = () => applyInvitation(false);
     applyInvitation(true);
     window.addEventListener("hashchange", onHashChange);
-    return () => window.removeEventListener("hashchange", onHashChange);
-  }, [connectOpen, incomingInvitation]);
+    return () => {
+      scanAttempt.current++;
+      window.removeEventListener("hashchange", onHashChange);
+    };
+  }, [connectOpen, incomingInvitation, prefill]);
 
   useEffect(() => {
     if (!connectOpen || !hasNativeDiscovery()) return;
@@ -113,6 +151,7 @@ export function ConnectSheet() {
   }, [busy, closeConnect, connectOpen]);
 
   const setDigit = (index: number, value: string) => {
+    setInvitationError("");
     const chars = value.replace(/\D/g, "").split("");
     if (!chars.length) {
       setDigits((d) => d.map((c, i) => (i === index ? "" : c)));
@@ -130,7 +169,7 @@ export function ConnectSheet() {
   };
 
   const submit = async () => {
-    if (code.length !== CODE_LENGTH || busy) return;
+    if (code.length !== CODE_LENGTH || busy || readingQr || cameraOpen) return;
     setBusy(true);
     const ok = await connect({ code, server, name, privateMode });
     setBusy(false);
@@ -197,15 +236,31 @@ export function ConnectSheet() {
             )}
 
             {offerApp && invitation && <a className="mb-2 flex min-h-12 items-center justify-center rounded-full bg-primary px-4 text-sm font-semibold text-primary-foreground" href={androidIntent(invitation)}>Open in NearShare Android</a>}
-            <Action variant={offerApp?"quiet":"primary"} className="min-h-12 w-full" onClick={submit} disabled={code.length !== CODE_LENGTH || busy}>
+            <Action variant={offerApp?"quiet":"primary"} className="min-h-12 w-full" onClick={submit} disabled={code.length !== CODE_LENGTH || busy || readingQr || cameraOpen}>
               {busy && <Loader2 className="h-4 w-4 motion-safe:animate-spin" />}
               {busy ? "Pairing…" : offerApp ? "Join in browser" : "Pair device"}
             </Action>
             <div className="mt-2 flex flex-wrap gap-2">
-            {phone && <Action size="sm" className="min-h-12" onClick={()=>cameraInput.current?.click()}>Scan with camera</Action>}
+            {(canStreamCamera || phone) && (
+              <Action size="sm" className="min-h-12" disabled={busy || readingQr || cameraOpen} onClick={() => {
+                if (!canStreamCamera) {
+                  cameraInput.current?.click();
+                  return;
+                }
+                setInvitationError("");
+                setCameraOpen(true);
+              }}>Scan with camera</Action>
+            )}
+            {phone && canStreamCamera && <Action size="sm" className="min-h-12" disabled={busy || readingQr} onClick={() => {
+              setCameraOpen(false);
+              cameraInput.current?.click();
+            }}>Take QR photo</Action>}
             <input ref={cameraInput} type="file" accept="image/*" capture="environment" className="hidden"
               onChange={event=>{const file=event.target.files?.[0];if(file)void scanQr(file);event.target.value="";}} />
-            <Action size="sm" className="min-h-12" onClick={() => qrInput.current?.click()}>Choose QR image</Action>
+            <Action size="sm" className="min-h-12" disabled={busy || readingQr} onClick={() => {
+              setCameraOpen(false);
+              qrInput.current?.click();
+            }}>Choose QR image</Action>
             <input ref={qrInput} type="file" accept="image/*" className="hidden"
               onChange={(event) => {
                 const file = event.target.files?.[0];
@@ -213,6 +268,9 @@ export function ConnectSheet() {
                 event.target.value = "";
               }} />
             </div>
+            {connectOpen && cameraOpen && <QrCamera onRead={readLiveQr} onClose={() => setCameraOpen(false)} />}
+            {readingQr && <p role="status" className="mt-2 text-sm text-muted-foreground">Reading QR code…</p>}
+            {invitationError && <p role="alert" className="mt-2 text-sm text-destructive">{invitationError}</p>}
             {phone && <p className="mt-2 text-xs text-muted-foreground">Your camera or Google Lens can also open a NearShare invitation.</p>}
             {(discovering || nearby) && <section className="mt-4" aria-label="Nearby hosts">
               <h4 className="text-sm font-semibold">Nearby hosts</h4>
