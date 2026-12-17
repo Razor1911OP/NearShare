@@ -31,6 +31,7 @@ import { saveTransferFile } from "../transfers/save-file";
 const screens = sections;
 
 function fromLocation(): Screen {
+  if (location.hash === "#settings") return "settings";
   return screens.find(([key]) => location.hash === "#" + key)?.[0] ?? "devices";
 }
 
@@ -96,7 +97,7 @@ export function Workspace({ hostHub, inbox, hostSessionAction }: { hostHub?: Rea
     onDragEnd={cancelDrag}
     onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) cancelDrag(); }}
     onDrop={cancelDrag}>
-    <TopBar />
+    <TopBar settingsOpen={screen === "settings"} onSettings={() => navigate("settings")} />
     {remoteDrag && <div className="pointer-events-none fixed z-50 max-w-[10rem] rounded-xl bg-surface-raised p-2 text-xs shadow"
       role="status" style={{ left: "min(" + (remoteDrag.x * 100) + "vw, calc(100vw - 10rem))", top: "min(" + (remoteDrag.y * 100) + "vh, calc(100vh - 3rem))" }}>
       {remoteDrag.name} is dragging files

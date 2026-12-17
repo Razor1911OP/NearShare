@@ -1,5 +1,5 @@
 import { memo, useLayoutEffect, useRef, type KeyboardEvent } from "react";
-import { History, Inbox, MessageSquare, Send, Settings, Users } from "lucide-react";
+import { History, Inbox, MessageSquare, Send, Users } from "lucide-react";
 
 export const sections = [
   ["devices", "Devices", Users],
@@ -7,9 +7,8 @@ export const sections = [
   ["inbox", "Inbox", Inbox],
   ["history", "History", History],
   ["notes", "Notes", MessageSquare],
-  ["settings", "Settings", Settings],
 ] as const;
-export type Section = (typeof sections)[number][0];
+export type Section = (typeof sections)[number][0] | "settings";
 
 type Position = { x: number; y: number; scaleX: number; scaleY: number };
 type ShapeFrame = Position & { offset: number };
@@ -107,7 +106,10 @@ export const SectionNavigation = memo(function SectionNavigation({
     const previous = positions.current.get(active.current);
     const next = positions.current.get(current);
     active.current = current;
-    if (!next || !indicator.current || !lens.current) return;
+    if (!next || !indicator.current || !lens.current) {
+      deformation.current?.animation.cancel();
+      return;
+    }
     indicator.current.style.transform = transform(next);
     if (!previous || previous === next || motion.current?.matches) return;
     const dx = next.x - previous.x;
@@ -158,7 +160,7 @@ export const SectionNavigation = memo(function SectionNavigation({
 
   return (
     <nav ref={bar} className="workspace-nav" aria-label="Sections" onKeyDown={onKeyDown}>
-      <span className="ns-section-pill-wrap" aria-hidden>
+      <span className="ns-section-pill-wrap" data-visible={current !== "settings"} aria-hidden>
         <span className="ns-section-pill" ref={indicator}>
           <span className="ns-section-lens" ref={lens} />
         </span>

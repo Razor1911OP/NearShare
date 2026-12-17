@@ -37,7 +37,19 @@ export function SendScreen({ active, onShare, resend, onResendHandled }: {
   const camera = useRef<HTMLInputElement>(null);
   const recipient = useRef<HTMLDialogElement>(null);
   const paste = useRef<HTMLDialogElement>(null);
+  const actionBar = useRef<HTMLDivElement>(null);
+  const sendScreen = useRef<HTMLElement>(null);
   const reopenRequest = useRef(0);
+  useEffect(() => {
+    const bar = actionBar.current;
+    const screen = sendScreen.current;
+    if (!bar || !screen) return;
+    const observer = new ResizeObserver(() => {
+      screen.style.setProperty("--send-actions-height", `${bar.offsetHeight}px`);
+    });
+    observer.observe(bar);
+    return () => observer.disconnect();
+  }, []);
   useEffect(() => {
     if (!resend || sendingNow.current) return;
     setRepeatEntry(resend);
@@ -172,12 +184,12 @@ export function SendScreen({ active, onShare, resend, onResendHandled }: {
   const choices = [
     { label: "Files", icon: Files, select: () => nativePicker ? choose(chooseNativeFiles) : files.current?.click() },
     { label: "Photos & videos", icon: Image, select: () => photos.current?.click() },
-    ...(capabilities.folder ? [{ label: "Folder", icon: Folder, select: () => nativePicker ? choose(chooseNativeFolder) : folder.current?.click() }] : []),
     ...(capabilities.touch ? [{ label: "Camera", icon: Camera, select: () => camera.current?.click() }] : []),
     { label: "Paste text", icon: Clipboard, select: () => paste.current?.showModal() },
+    ...(capabilities.folder ? [{ label: "Folder", icon: Folder, select: () => nativePicker ? choose(chooseNativeFolder) : folder.current?.click() }] : []),
   ];
 
-  return <section className={sending ? "space-y-4 ns-send-progress" : "space-y-4"} aria-labelledby="send-title">
+  return <section ref={sendScreen} className={sending ? "space-y-4 ns-send-progress" : "space-y-4"} aria-labelledby="send-title">
     <header className="flex flex-wrap items-center justify-between gap-2">
       <div>
         <h2 id="send-title" className="text-2xl font-semibold sm:text-3xl">Choose what to send</h2>
@@ -230,14 +242,17 @@ export function SendScreen({ active, onShare, resend, onResendHandled }: {
       </details>
     </div>}
     {transfers.find(entry=>entry.direction==="out"&&entry.state==="failed")?.error && <p className="text-sm text-destructive" role="alert">The last send failed. Check the transfer in History or try sending again.</p>}
-    <div className="send-bar" aria-label="Send actions">
+    <div ref={actionBar} className="send-bar" aria-label="Send actions">
       <button type="button" className="recipient-trigger" onClick={() => recipient.current?.showModal()}>
         <span className="text-xs text-muted-foreground">To</span><strong className="truncate">{targetName}</strong>
       </button>
-      <Action className="min-h-12 shrink-0" variant="primary" onClick={send}
-        disabled={!count || !matching || reopening || status !== "connected" || sending || !validTarget}>
-        <Send size={17} aria-hidden /> {sending ? "Sending…" : count ? "Send " + count + (count === 1 ? " file" : " files") : "Send files"}
-      </Action>
+      <div className="send-submit">
+        {!count && <p id="send-helper">Choose files to send</p>}
+        <Action className="min-h-12 w-full" variant="primary" onClick={send} aria-describedby={count ? undefined : "send-helper"}
+          disabled={!count || !matching || reopening || status !== "connected" || sending || !validTarget}>
+          <Send size={17} aria-hidden /> {sending ? "Sending…" : count ? "Send " + count + (count === 1 ? " file" : " files") : "Send files"}
+        </Action>
+      </div>
     </div>
     <dialog ref={recipient} className="appearance-dialog" aria-labelledby="recipient-title">
       <div className="mb-3 flex items-center justify-between gap-2">
