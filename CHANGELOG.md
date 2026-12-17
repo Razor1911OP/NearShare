@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.0-preview.5 · Local review
+
+- Apply Material 3 and Liquid Glass changes inside the app without changing the active Android launcher component.
+- Make Glass surfaces visibly translucent. Reduced effects keeps transparency and removes blur. High contrast uses opaque surfaces.
+
 ## 0.4.0-preview.4 · Local review
 
 - Reworked Material 3 and Liquid Glass for the shared Windows, Android and web UI. Slate, Orange, Purple and Rose use the supplied color boards. All 12 palettes have five-color previews and coordinated light and dark surfaces.

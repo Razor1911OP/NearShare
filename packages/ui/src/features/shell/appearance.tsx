@@ -2,10 +2,8 @@
 
 import { useId, useRef, type CSSProperties } from "react";
 import { Check, Monitor, Moon, Palette, Sun, X } from "lucide-react";
-import { toast } from "sonner";
 import { Pill } from "./app-frame";
 import { accents, useTheme } from "./use-theme";
-import { appearanceBridge } from "./native-appearance";
 
 export function AppearanceButton() {
   const { appearance, update, wallpaper } = useTheme();
@@ -43,12 +41,7 @@ export function AppearanceButton() {
                   type="radio"
                   name={title + "-style"}
                   checked={appearance.style === style}
-                  onChange={() => {
-                    update({ style });
-                    void appearanceBridge()
-                      ?.setLauncherStyle({ style })
-                      .catch(() => toast.error("Could not switch the launcher icon."));
-                  }}
+                  onChange={() => update({ style })}
                 />
                 <span className="ns-style-preview" aria-hidden><i /><i /><i /></span>
                 <span className="font-semibold">{style === "material" ? "Material 3" : "Liquid Glass"}</span>
@@ -58,11 +51,6 @@ export function AppearanceButton() {
               </label>
             ))}
           </div>
-          {appearanceBridge() && (
-            <p className="mt-2 text-xs text-muted-foreground">
-              Changing Style can briefly refresh the launcher icon.
-            </p>
-          )}
         </fieldset>
         <fieldset className="mt-4">
           <legend className="mb-2 text-sm font-semibold">Palette</legend>

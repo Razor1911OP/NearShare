@@ -719,8 +719,17 @@ gpt-eng-badge,
 :root[data-style="glass"] {
   --panel-radius: 28px;
   --panel-shadow: inset 0 1px 0 var(--glass-highlight), var(--shadow-raised);
+  --glass-surface: color-mix(in srgb, var(--surface-tonal) 76%, transparent);
+  --glass-overlay: color-mix(in srgb, var(--surface-tonal) 84%, transparent);
   --nav-lift: 8px;
   --pill-travel: 245ms;
+}
+:root[data-style="glass"].dark {
+  --glass-surface: color-mix(in srgb, var(--surface-tonal) 67%, transparent);
+  --glass-overlay: color-mix(in srgb, var(--surface-tonal) 78%, transparent);
+}
+:root[data-style="glass"][data-effects="reduced"] {
+  --glass-overlay: color-mix(in srgb, var(--surface-tonal) 90%, transparent);
 }
 :root.contrast-high {
   --tone-outline: var(--border-strong);
@@ -739,19 +748,25 @@ gpt-eng-badge,
   border: 1px solid var(--tone-outline);
   box-shadow: var(--panel-shadow);
 }
-:root[data-style="glass"]:not(.contrast-high, [data-effects="reduced"]) :is(
-  .workspace-nav, .appearance-dialog, .pairing-dialog, .ns-active-transfer,
-  .ns-content .surface-float, .ns-content .surface-panel
+:root[data-style="glass"]:not(.contrast-high) :is(
+  .workspace-nav, .ns-title, .appearance-dialog, .pairing-dialog, .ns-active-transfer,
+  .ns-content .surface-float, .ns-content .surface-panel, .ns-content .surface-raised
 ) {
-  background-image: linear-gradient(150deg, color-mix(in srgb, var(--glass-highlight) 32%, transparent), transparent 53%);
+  background-color: var(--glass-surface);
+  background-image: linear-gradient(155deg, color-mix(in srgb, var(--glass-highlight) 33%, transparent), transparent 50%);
   border-color: color-mix(in srgb, var(--glass-edge) 64%, var(--tone-outline));
+}
+:root[data-style="glass"]:not(.contrast-high) :is(.appearance-dialog, .pairing-dialog, .ns-active-transfer) {
+  background-color: var(--glass-overlay);
+}
+:root[data-style="glass"]:not(.contrast-high) :is(.appearance-dialog, .pairing-dialog)::backdrop {
+  background: rgb(10 16 24 / 30%);
 }
 @supports (backdrop-filter: blur(12px)) {
   :root[data-style="glass"]:not([data-effects="reduced"], .contrast-high) :is(
-    .workspace-nav, .appearance-dialog, .pairing-dialog, .ns-active-transfer
+    .workspace-nav, .appearance-dialog, .pairing-dialog, .ns-top .surface-float
   ) {
-    background-color: color-mix(in srgb, var(--surface-tonal) 88%, transparent);
-    backdrop-filter: blur(16px) saturate(138%);
+    backdrop-filter: blur(14px) saturate(136%);
   }
 }
 .ambient-field::before {
@@ -772,6 +787,11 @@ gpt-eng-badge,
     radial-gradient(ellipse at 0% 82%, color-mix(in srgb, var(--palette-seed) 32%, transparent), transparent 65%),
     radial-gradient(ellipse at 100% 62%, color-mix(in srgb, var(--palette-tertiary) 26%, transparent), transparent 66%),
     radial-gradient(ellipse at 18% 0%, color-mix(in srgb, var(--palette-secondary) 25%, transparent), transparent 62%);
+}
+:root[data-style="glass"]:not(.dark) .ambient-field::before {
+  background:
+    radial-gradient(ellipse at 12% 72%, color-mix(in srgb, var(--palette-seed) 20%, transparent), transparent 67%),
+    radial-gradient(ellipse at 91% 22%, color-mix(in srgb, var(--palette-tertiary) 23%, transparent), transparent 62%);
 }
 :root[data-style="glass"].dark .ambient-field::after {
   content: "";
@@ -936,5 +956,6 @@ gpt-eng-badge,
 }
 
 :root:not([data-style="glass"]) .ns-title,
-:root:is(.contrast-high, [data-effects="reduced"]) .ns-title { background: var(--surface); backdrop-filter: none; }
+:root.contrast-high .ns-title { background: var(--surface); backdrop-filter: none; }
+:root[data-effects="reduced"] .ns-title { backdrop-filter: none; }
 :root[data-effects="reduced"] .ambient-field::before { opacity: .5; }

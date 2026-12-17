@@ -46,6 +46,7 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity-alias>
+        <!-- Keep the existing component for launchers that still point to this alias after an upgrade. -->
         <activity-alias android:name=".GlassLauncher" android:targetActivity=".MainActivity"
             android:icon="@mipmap/ic_launcher_glass" android:enabled="false" android:exported="true">
             <intent-filter>
