@@ -1,0 +1,22 @@
+name: Bug report
+description: Report a problem in NearShare.
+title: "[Bug] "
+body:
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: NearShare version, OS version, host or client role, and transfer mode if applicable.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps, expected behavior and actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or diagnostics
+      description: Remove names, addresses, inbox paths, invite links and credentials. Report security issues privately.

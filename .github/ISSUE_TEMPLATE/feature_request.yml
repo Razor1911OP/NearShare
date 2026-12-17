@@ -1,0 +1,16 @@
+name: Feature request
+description: Suggest a change to NearShare.
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What should NearShare do?
+      description: Include the platforms, roles or workflows affected.
+    validations:
+      required: true

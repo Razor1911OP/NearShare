@@ -1,27 +1,68 @@
 # Changelog
 
-## 0.4.0-preview.5 · Local review
+Changes follow the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format. Preview builds are local until published.
+
+## [Unreleased]
+
+## [0.4.0] - 2026-12-17
+
+### Added
+
+- Added Material 3 and Liquid Glass, 12 palettes with coordinated light and dark variants, and live QR scanning with an offline decoder.
+- Added a top transfer card with progress and outgoing Pause and Cancel controls.
+
+### Changed
+
+- Reworked the sliding tab pill and added an Android landscape rail that responds to keyboard visibility.
+- Scoped the consented Windows LAN firewall action to the executable, bound port and local subnet.
+
+### Fixed
+
+- Kept Android running when switching styles and kept the Join form open when its Appearance panel closes.
+- Restored Pause and Cancel after resuming the same upload. Revoking a client ends its active uploads and downloads.
+
+## [0.4.0-preview.5]
+
+### Fixed
 
 - Apply Material 3 and Liquid Glass changes inside the app without changing the active Android launcher component.
+- Keep the Join form open when its Appearance panel closes.
+
+### Changed
+
 - Make Glass surfaces visibly translucent. Reduced effects keeps transparency and removes blur. High contrast uses opaque surfaces.
 
-## 0.4.0-preview.4 · Local review
+## [0.4.0-preview.4]
+
+### Added
+
+- Added live QR scanning for Electron, Android and compatible browser sessions, with inline retry feedback and the existing offline QR decoder. Pairing still requires a separate confirmation.
+
+### Changed
 
 - Reworked Material 3 and Liquid Glass for the shared Windows, Android and web UI. Slate, Orange, Purple and Rose use the supplied color boards. All 12 palettes have five-color previews and coordinated light and dark surfaces.
 - Added a direction-aware sliding indicator that stretches and settles in Liquid Glass. Rapid selection changes retarget the same pill, and system reduced motion makes selection immediate.
-- Added live QR scanning for Electron, Android and compatible browser sessions, with inline retry feedback and the existing offline QR decoder. Pairing still requires a separate confirmation.
+
+### Fixed
+
 - Fixed the landscape navigation rail and tied Android navigation visibility to the native keyboard state.
 - Fixed Pause and Cancel after resuming an upload under the same transfer ID.
 
-## 0.4.0-preview.3 · Local review
+## [0.4.0-preview.3]
+
+### Fixed
 
 - Apply client revocation to uploads already being received or assembled. Keep acknowledged resumable chunks and discard incomplete legacy multipart uploads.
 
-## 0.4.0-preview.2 · Local review
+## [0.4.0-preview.2]
+
+### Fixed
 
 - Stop active Turbo downloads when the Host revokes the client. Keep browser download tickets tied to the paired device for the whole download.
 
-## 0.4.0-preview.1 · Local review
+## [0.4.0-preview.1]
+
+### Added
 
 - Added independent Material and Glass styles, 12 palettes, Android wallpaper colors, and reduced background effects.
 - Replaced tab layout animation with a single transform-driven indicator and expanded mobile navigation.
@@ -30,13 +71,16 @@
 - Added copyable local invitations and an Android app link with an explicit confirmation. QR image and manual pairing remain available.
 - Added scoped Windows firewall consent and a verified inbox copy fallback. Android detects changes to a native file source during transfer.
 
-## 0.3.0 · 2026-12-14
+## [0.3.0] - 2026-12-14
+
+### Added
 
 - Added NearShare Direct negotiation over paired sockets, concurrent sends and receives, bounded positional writes, per-file SHA-256, recipient confirmation and automatic native inbox saving. Standard transfers remain available in browsers.
 - Added Explorer-style Windows and touch-friendly Android inboxes with folders, search, selection, filtering, previews and local file actions. Host changes update the manifest and preserve removed bytes in a per-transfer trash directory.
 - Integrated section tabs into the Windows title bar. Added motion-aware startup and loading states, sliding accent pills, system theme selection and persisted desktop display preferences.
 - Added host and receiver free-space checks, native chunk sizing based on recent throughput, and isolated Direct benchmarks and regression tests.
 
+### Fixed
 
 - Improved Windows and Android client credential persistence across forced exit. Android excludes pairing credentials from backups and disables Capacitor bridge logging.
 - Kept the saved client session when a newer window takes over the connection. Revoking the client still closes the active connection and clears its saved credential.
@@ -53,6 +97,8 @@
 
 ## 0.2.0 preview
 
+### Added
+
 - Added the Windows opening screen with explicit Join and Host choices, remembered roles, and a confirmation when ending an active session.
 - Added host discovery on desktop and Android. Each UDP announcement contains only the host name and port. Pairing still requires a valid code.
 - Added the protocol v2 specification and reference conformance checks. The Windows installer configures Private-profile LAN access, and the tray still exposes start on login.
@@ -66,7 +112,7 @@
 - Reworked the idle Host Hub and added loopback-authenticated Host participation in the existing file, clipboard, and note flows.
 - Added full-page Send and Inbox views, a touch-friendly file picker, a recipient dialog, and Android Back handling. Kept the existing chunk upload and resume formats.
 
-## Unreleased
+## Early workspace changes
 
 ### A · Workspace and host
 
@@ -87,7 +133,6 @@ Added Capacitor project sync, Android share receive and folder selection, and iO
 ### F · Regression checks
 
 Added an isolated large-file smoke test and verified the existing history through the moved host.
-
 
 ### Network diagnostics and transfer recovery
 
