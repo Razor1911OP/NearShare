@@ -179,7 +179,8 @@ export function ConnectSheet() {
   return (
     <dialog ref={dialog} role="dialog" aria-label="Connect to a NearShare host"
       className="pairing-dialog surface-panel px-3 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:p-6"
-      onClose={closeConnect} onCancel={(event) => { if (busy) event.preventDefault(); }}>
+      onClose={(event) => { if (event.target === event.currentTarget) closeConnect(); }}
+      onCancel={(event) => { if (event.target === event.currentTarget && busy) event.preventDefault(); }}>
             <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-border-strong sm:hidden" />
 
             <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-3">
