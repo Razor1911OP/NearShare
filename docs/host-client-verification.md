@@ -22,6 +22,8 @@ All 18 protocol and diagnostics tests passed, along with both history and inbox 
 
 The Windows large-file check also revoked a client during Turbo finalization. The host stopped the assembly and kept the original upload ID and every acknowledged chunk. Run `node scripts/verify-large-transfer.mjs --host-device --revoke-during-finalize` to repeat this check. The regular Windows checks resumed after restart and verified 2,147,483,665 bytes in Turbo and Private Direct, then observed revocation interrupting an active download in each mode.
 
+On the Android 36 emulator, preview.3 upgraded directly from v0.3.0, paired from a Private QR image with host approval, and saved a nested Direct transfer with matching SHA-256. A 24 MiB Private upload completed with the screen off. After revocation and another force-stop, the app returned to Join with an empty credential vault.
+
 Physical Android camera, pairing, and Wi-Fi transfer remain pending. The Windows installer is unsigned and the Android package uses the same debug certificate as the earlier local previews.
 
 ## Earlier acceptance runs
