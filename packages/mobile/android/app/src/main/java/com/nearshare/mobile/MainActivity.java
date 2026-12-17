@@ -12,6 +12,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle state) {
         registerPlugin(NearShareInbox.class);
+        registerPlugin(NearShareInboxStorage.class);
         registerPlugin(NearShareAppearance.class);
         registerPlugin(NearShareLinks.class);
         registerPlugin(ShareReceiver.class);

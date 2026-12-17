@@ -1,7 +1,7 @@
 {
   "name": "@nearshare/desktop",
   "productName": "NearShare",
-  "version": "0.4.0",
+  "version": "0.4.1-preview.1",
   "description": "NearShare LAN file sharing host",
   "author": "NearShare",
   "private": true,
@@ -26,7 +26,8 @@
       "preload.cjs",
       "discovery.mjs",
       "history.mjs",
-      "inbox.mjs"
+      "inbox.mjs",
+      "storage.mjs"
     ],
     "extraResources": [
       {"from":"build","to":"firewall","filter":["*NearShareFirewall.ps1"]},

@@ -15,6 +15,7 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.*;
 import java.security.MessageDigest;
+import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
@@ -75,17 +76,42 @@ public final class NearShareInbox extends Plugin {
         String id=UUID.fromString(call.getString("uploadId","")).toString();
         String name=call.getString("relativePath","");
         File dir=new File(root,id);
-        File target=resolve(dir,name);
         File staging=new File(getContext().getFilesDir(),"incoming/"+id);
-        File part=new File(staging,hex(MessageDigest.getInstance("SHA-256").digest(name.getBytes("UTF-8"))));
+        NearShareInboxStorage storage = (NearShareInboxStorage) getBridge().getPlugin("NearShareInboxStorage").getInstance();
+        if (op.equals("end-receive")) {
+            storage.end(id);
+            return result;
+        }
+        if (op.equals("prepare-receive")) {
+            org.json.JSONArray files = call.getData().optJSONArray("files");
+            if (files == null || files.length() < 1 || files.length() > 10000) throw new IOException("Invalid incoming files");
+            long total = 0;
+            long remaining = 0;
+            for (int i = 0; i < files.length(); i++) {
+                var file = files.getJSONObject(i);
+                String relativePath = file.getString("relativePath");
+                File destination = resolve(dir, relativePath);
+                long bytes = file.getLong("bytes");
+                if (bytes < 0) throw new IOException("Invalid file size");
+                long saved = destination.isFile() ? destination.length() : partPath(staging, relativePath).length();
+                total = Math.addExact(total, bytes);
+                remaining = Math.addExact(remaining, Math.max(0, bytes - saved));
+            }
+            if (remaining > getContext().getFilesDir().getUsableSpace()) throw new IOException("Free up space for the verified app inbox copy.");
+            storage.begin(id, total, staging.isDirectory() || dir.isDirectory());
+            return result;
+        }
+        File target=resolve(dir,name);
+        File part=partPath(staging,name);
         long size=call.getData().optLong("size",-1L);
         String sha=call.getString("sha256","");
         switch(op){
             case "begin":
                 if(size<0)throw new IOException("Invalid size");
                 if(target.exists()){
-                    if(target.length()==size && !sha.isEmpty() && digest(target).equals(sha))result.put("done",true);
-                    else throw new IOException("File name already in use");
+                    if(target.length()!=size || sha.isEmpty() || !digest(target).equals(sha))throw new IOException("File name already in use");
+                    storage.publish(id,name,target,sha);
+                    result.put("done",true);
                     break;
                 }
                 staging.mkdirs();
@@ -107,6 +133,7 @@ public final class NearShareInbox extends Plugin {
                 }
                 target.getParentFile().mkdirs();
                 if(target.exists()||!part.renameTo(target))throw new IOException("Cannot save incoming file");
+                storage.publish(id,name,target,sha);
                 break;
             case "thumbnail":
                 BitmapFactory.Options opt=new BitmapFactory.Options();
@@ -144,6 +171,9 @@ public final class NearShareInbox extends Plugin {
             default:throw new IOException("Unknown inbox operation");
         }
         return result;
+    }
+    private File partPath(File staging, String name) throws Exception {
+        return new File(staging,hex(MessageDigest.getInstance("SHA-256").digest(name.getBytes(StandardCharsets.UTF_8))));
     }
     @PluginMethod public void action(PluginCall call){
         io.execute(()->{

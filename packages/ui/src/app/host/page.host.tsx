@@ -17,6 +17,7 @@ import { clearHistoryOnLeave } from "@/features/history/history";
 import { HistoryPanel } from "@/features/history/history-panel";
 import { useNearShare } from "@/features/nearshare/store";
 import { saveTransferFile } from "@/features/transfers/save-file";
+import { StoragePanel } from "@/features/transfers/storage-panel";
 
 type HostState = {
   instance: string;
@@ -24,6 +25,8 @@ type HostState = {
   pending: { id: string; device: { name: string }; expiresAt: number }[];
   devices: { id: string; name: string; online: boolean }[];
   transfers: { id: string; sender: string; updatedAt: string; files: { name: string; received: number; total: number }[] }[];
+  portFallback?: { preferred: number; bound: number };
+  storageBusy?: boolean;
 };
 
 export default function HostPage() {
@@ -39,6 +42,7 @@ export default function HostPage() {
   const [publicAdapters, setPublicAdapters] = useState<string[]>([]);
   const [error, setError] = useState("");
   const [now, setNow] = useState(0);
+  const [storageOpen, setStorageOpen] = useState(false);
 
   useEffect(() => {
     const applyLauncher = (initial: boolean) => {
@@ -124,6 +128,10 @@ export default function HostPage() {
   const connected = host.devices.filter(({ online }) => online).length;
   const hub = <div className="space-y-4">
       {error && <p role="alert" className="text-destructive">{error}</p>}
+      {host.portFallback && window.nearShareDesktop?.windows && <div className="surface-panel flex flex-wrap items-center justify-between gap-3 p-4">
+        <p className="text-sm">Port {host.portFallback.preferred} was busy. NearShare is using port {host.portFallback.bound}. Update LAN access if devices cannot connect.</p>
+        <Action className="min-h-12" onClick={() => void window.nearShareDesktop?.fixFirewall().catch(() => setError("Unable to open Windows Firewall setup."))}>Fix connection</Action>
+      </div>}
       <div className="grid gap-4 md:grid-cols-[1.35fr_1fr]">
         <Panel title="Invite a device" hint="Scan the QR code or enter the code on the joining device.">
           <div className="grid items-center gap-4 min-[430px]:grid-cols-[8rem_minmax(0,1fr)]">
@@ -238,6 +246,11 @@ export default function HostPage() {
         <ActiveTransfer />
         {hub}
         {typeof window !== "undefined" && window.nearShareDesktop && stop}
+        {typeof window !== "undefined" && window.nearShareDesktop?.storage && <details className="surface-panel rounded-2xl px-4 py-2"
+          onToggle={(event) => setStorageOpen(event.currentTarget.open)}>
+          <summary className="flex min-h-12 cursor-pointer items-center font-semibold">Inbox location</summary>
+          <StoragePanel visible={storageOpen} transferring={Boolean(host.storageBusy) || host.transfers.some((item) => now - Date.parse(item.updatedAt) < 45_000)} />
+        </details>}
         <details className="surface-panel rounded-2xl p-4">
           <summary className="flex min-h-12 cursor-pointer items-center font-semibold">Inbox and transfers</summary>
           {inbox}

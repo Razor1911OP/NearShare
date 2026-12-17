@@ -1,17 +1,18 @@
 import { app, BrowserWindow, Tray, Menu, dialog, nativeImage, utilityProcess, ipcMain, safeStorage, shell } from "electron";
 import updater from "electron-updater";
-import { mkdir, open, readFile, writeFile, rename, rm, realpath } from "node:fs/promises";
+import { mkdir, open, readFile, readdir, writeFile, rename, rm, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve, extname, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFile } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { createReadStream } from "node:fs";
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 import { discoverHosts } from "./discovery.mjs";
 import { registerInbox } from "./inbox.mjs";
+import { registerStorage } from "./storage.mjs";
 import { openHistory } from "./history.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -43,9 +44,8 @@ async function start() {
     await startClient(config);
     return;
   }
-  const inbox = process.env.NEARSHARE_INBOX || config.inbox || (
-    app.isPackaged ? join(app.getPath("documents"), "NearShare", "shared-inbox") : join(root, "shared-inbox")
-  );
+  const defaultFolder = app.isPackaged ? join(app.getPath("documents"), "NearShare", "shared-inbox") : join(root, "shared-inbox");
+  const inbox = resolve(process.env.NEARSHARE_INBOX || config.inbox || defaultFolder);
   host = utilityProcess.fork(fileURLToPath(import.meta.resolve("@nearshare/host")), [], {
     env: { ...process.env, ...(app.isPackaged ? { NODE_ENV: "production" } : {}), PORT: process.env.NEARSHARE_PORT || process.env.PORT || "", NEARSHARE_UI_DIR: bundle, NEARSHARE_INBOX: inbox },
     serviceName: "NearShare host",
@@ -68,7 +68,32 @@ async function start() {
   });
   const origin = new URL(`http://127.0.0.1:${port}`).origin;
   registerHistory(origin);
-  registerInbox({origin,requireLocalWindow,inbox,adminToken});
+  const previousInboxes = Array.isArray(config.previousInboxes) ? config.previousInboxes.filter((item) => typeof item === "string") : [];
+  const storage = registerStorage({
+    origin, requireLocalWindow, getWindow: () => window, defaultFolder, activeHostFolder: inbox,
+    configuredHostFolder: () => resolve(process.env.NEARSHARE_INBOX || config.inbox || defaultFolder),
+    hostLocked: Boolean(process.env.NEARSHARE_INBOX),
+    saveHostFolder: async (folder) => {
+      const temporary = settings + "." + randomUUID() + ".tmp";
+      try {
+        const previous = [...new Set([...previousInboxes, inbox])];
+        await writeFile(temporary, JSON.stringify({ ...config, inbox: folder, previousInboxes: previous }), { flag: "wx", flush: true });
+        await rename(temporary, settings);
+        config.previousInboxes = previous;
+      } finally { await rm(temporary, { force: true }); }
+      config.inbox = folder;
+    },
+    hostBusy: async () => {
+      const response = await fetch(origin + "/api/admin/state", {
+        headers: { Authorization: `Bearer ${adminToken}` }, signal: AbortSignal.timeout(5000),
+      });
+      if (!response.ok) throw Error("Could not check for incoming transfers.");
+      const state = await response.json();
+      return state.storageBusy || state.transfers.some(({ updatedAt }) => Date.now() - Date.parse(updatedAt) < 45_000);
+    },
+    restartHost: () => switchRole(config, "host"),
+  });
+  registerInbox({origin,requireLocalWindow,storage,adminToken});
   ipcMain.handle("nearshare:role-info", (event) => {
     requireLocalWindow(event, origin);
     return { hosting: true, lastRole: "host" };
@@ -80,18 +105,29 @@ async function start() {
   ipcMain.handle("nearshare:reveal-inbox", async (event, uploadId, relativePath) => {
     requireLocalWindow(event, origin);
     if (typeof uploadId !== "string" || typeof relativePath !== "string") throw new Error("Invalid inbox file.");
+    if (await revealLocatedFile(uploadId, relativePath)) return;
     const response = await fetch(origin + "/api/history", {
       headers: { Authorization: `Bearer ${adminToken}` }, redirect: "error", signal: AbortSignal.timeout(5000),
     });
-    if (!response.ok) throw new Error("The host inbox is unavailable.");
-    const { uploads } = await response.json();
-    const upload = uploads.find((item) => item.uploadId === uploadId);
-    if (!upload?.files.some((file) => file.relativePath === relativePath)) throw new Error("This file is no longer available in the host inbox.");
-    const directory = await realpath(inbox);
-    const file = await realpath(resolve(directory, upload.folder, relativePath)).catch(() => "");
-    if (!file.startsWith(directory + sep)) throw new Error("This file is no longer available in the host inbox.");
-    shell.showItemInFolder(file);
+    if (response.ok) {
+      const { uploads } = await response.json();
+      const upload = uploads.find((item) => item.uploadId === uploadId);
+      if (upload?.files.some((file) => file.relativePath === relativePath) &&
+          await revealUnder(inbox, upload.folder, relativePath)) return;
+    }
+    for (const directory of previousInboxes.filter((value) => value !== inbox)) {
+      const folders = await readdir(directory, { withFileTypes: true }).catch(() => []);
+      for (const folder of folders.filter((entry) => entry.isDirectory())) {
+        const metadata = await readFile(join(directory, folder.name, ".session.json"), "utf8")
+          .then(JSON.parse).catch(() => null);
+        if (metadata?.uploadId === uploadId && metadata.status === "completed" &&
+            metadata.files?.some((file) => file.relativePath === relativePath) &&
+            await revealUnder(directory, folder.name, relativePath)) return;
+      }
+    }
+    throw Error("The saved file is missing. Reconnect the drive or use Locate file.");
   });
+  registerLocateFile(origin);
 
   window = new BrowserWindow({ ...windowsChrome, width: 1280, height: 820, icon, show: false,
     webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, backgroundThrottling: false,
@@ -129,12 +165,14 @@ async function start() {
       if (response === 1) await switchRole(config, "choose");
     } },
     { label: "Fix LAN connection…", visible: process.platform === "win32", click: () => offerFirewallFix(window, origin, adminToken, port) },
-    { label: "Choose inbox folder…", click: async () => {
-      const result = await dialog.showOpenDialog(window, { properties: ["openDirectory"], defaultPath: inbox });
-      if (result.canceled) return;
-      config.inbox = result.filePaths[0];
-      await writeFile(settings, JSON.stringify(config));
-      await dialog.showMessageBox(window, { message: "The new inbox will be used after NearShare restarts." });
+    { label: "Choose inbox folder…", enabled: !process.env.NEARSHARE_INBOX, click: async () => {
+      try {
+        const info = await storage.choose();
+        if (info.nextPath !== info.path) await dialog.showMessageBox(window, {
+          message: "The new inbox will be used after NearShare restarts.",
+          detail: "Existing files and unfinished transfers stay in their original inbox.",
+        });
+      } catch (error) { dialog.showErrorBox("NearShare storage", error.message); }
     }},
     { label: "Start on login", type: "checkbox", visible: app.isPackaged, checked: login(), click: async (item) => {
       if (!linux) {
@@ -175,6 +213,54 @@ function requireLocalWindow(event, origin) {
   if (!event.senderFrame || event.senderFrame.parent || event.sender !== window?.webContents || new URL(event.senderFrame.url).origin !== origin) {
     throw new Error("NearShare can change roles only from its own window.");
   }
+}
+
+async function revealUnder(root, folder, name) {
+  try {
+    const directory = await realpath(root);
+    const base = await realpath(resolve(directory, folder));
+    if (!base.startsWith(directory + sep)) return false;
+    const file = await realpath(resolve(base, name));
+    if (!file.startsWith(base + sep) || !(await stat(file)).isFile()) return false;
+    shell.showItemInFolder(file);
+    return true;
+  } catch { return false; }
+}
+
+function locatedRecord(id, name) {
+  if (!/^[a-f\d-]{36}$/i.test(id) || typeof name !== "string" || !name || name.length > 2000) throw Error("Invalid transfer file.");
+  return join(app.getPath("userData"), "located-files",
+    createHash("sha256").update(JSON.stringify([id, name])).digest("hex") + ".json");
+}
+
+async function revealLocatedFile(id, name) {
+  const entry = await readFile(locatedRecord(id, name), "utf8").then(JSON.parse).catch(() => null);
+  const entryInfo = entry ? await stat(entry.path).catch(() => null) : null;
+  if (!entryInfo?.isFile() || entryInfo.size !== entry.bytes || entryInfo.mtimeMs !== entry.modified) return false;
+  shell.showItemInFolder(entry.path);
+  return true;
+}
+
+function registerLocateFile(origin) {
+  ipcMain.handle("nearshare:locate-file", async (event, fields) => {
+    requireLocalWindow(event, origin);
+    const { id, name, bytes, sha256 } = fields;
+    const record = locatedRecord(id, name);
+    if (!Number.isSafeInteger(bytes) || bytes < 0 || (sha256 && !/^[a-f\d]{64}$/.test(sha256))) throw Error("Invalid transfer file.");
+    const selected = await dialog.showOpenDialog(window, { title: "Locate the received file", properties: ["openFile"] });
+    if (selected.canceled) return;
+    const path = await realpath(selected.filePaths[0]);
+    const info = await stat(path);
+    if (!info.isFile() || info.size !== bytes) throw Error("That file does not match the recorded size.");
+    if (sha256) {
+      const digest = createHash("sha256");
+      for await (const chunk of createReadStream(path)) digest.update(chunk);
+      if (digest.digest("hex") !== sha256) throw Error("That file does not match the recorded checksum.");
+    }
+    await mkdir(dirname(record), { recursive: true });
+    await writeFile(record, JSON.stringify({ path, bytes, modified: info.mtimeMs }), { mode: 0o600, flush: true });
+    shell.showItemInFolder(path);
+  });
 }
 
 async function waitForWindowsVaultKey(ciphertext) {
@@ -262,7 +348,17 @@ async function startClient(config) {
   await once(joinServer, "listening");
   const origin = `http://127.0.0.1:${joinServer.address().port}`;
   registerHistory(origin);
-  registerInbox({origin,requireLocalWindow});
+  const storage = registerStorage({
+    origin, requireLocalWindow, getWindow: () => window,
+    defaultFolder: join(app.getPath("downloads"), "NearShare"),
+  });
+  registerInbox({origin,requireLocalWindow,storage});
+  registerLocateFile(origin);
+  ipcMain.handle("nearshare:reveal-inbox", async (event, id, name) => {
+    requireLocalWindow(event, origin);
+    if (await revealLocatedFile(id, name)) return;
+    if (!await revealUnder(await storage.folderFor(id), id, name)) throw Error("The saved file is missing. Reconnect the drive or use Locate file.");
+  });
   const vault = join(app.getPath("userData"), "client-session.bin");
   const trusted = (event) => event.sender === window?.webContents && new URL(event.senderFrame.url).origin === origin;
   ipcMain.handle("nearshare:role-info", (event) => {

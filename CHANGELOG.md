@@ -4,6 +4,18 @@ Changes follow the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) form
 
 ## [Unreleased]
 
+## [0.4.1-preview.1]
+
+### Added
+
+- Added Storage settings for Windows and Android Direct receive, with writable-folder checks, free space, and saved locations.
+- Added Windows History controls to open or locate a saved file and a Host Hub prompt when the Windows host uses a fallback port.
+
+### Changed
+
+- Increased light palette color across all 12 accents in Material and Glass.
+- Fit the Send choices above the action bar on compact screens and moved Settings to the header.
+
 ## [0.4.0] - 2026-12-17
 
 ### Added

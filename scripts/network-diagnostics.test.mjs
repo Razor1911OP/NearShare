@@ -68,6 +68,7 @@ test("occupied port falls back and every diagnostic uses the bound port", async 
       assert.equal(new URL(report.primaryLanUrl).port, String(boundPort));
       await fetch(base + "/api/admin/settings", { method: "POST", headers: adminHeaders, body: JSON.stringify({ approval: false }) });
       const state = await (await fetch(base + "/api/admin/state", { headers: adminHeaders })).json();
+      assert.deepEqual(state.portFallback, { preferred: port, bound: boundPort });
       const grant = await (await fetch(base + "/api/pair", {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: state.code }),
       })).json();

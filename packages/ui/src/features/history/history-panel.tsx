@@ -16,10 +16,11 @@ const label = (entry: HistoryEntry) => entry.files.length === 1 ? entry.files[0]
 const day = (entry: HistoryEntry) => new Date(entry.finishedAt ?? entry.startedAt).toLocaleDateString(undefined, { dateStyle: "full" });
 const field = "min-h-12 min-w-0 rounded-xl border border-border-strong bg-surface-sunken px-3 text-base";
 
-export function HistoryPanel({ onResend, onDownload, onReveal }: {
+export function HistoryPanel({ onResend, onDownload, onReveal, onLocate }: {
   onResend?: (entry: HistoryEntry) => void;
   onDownload?: (entry: HistoryEntry, index: number) => Promise<void>;
   onReveal?: (entry: HistoryEntry, index: number) => Promise<void>;
+  onLocate?: (entry: HistoryEntry, index: number) => Promise<void>;
 }) {
   const { entries, preferences, state, error } = useHistory();
   const [direction, setDirection] = useState<typeof directions[number]>("All");
@@ -149,9 +150,11 @@ export function HistoryPanel({ onResend, onDownload, onReveal }: {
           {selected.files.map((file, index) => <li key={file.relativePath} className="grid gap-1 rounded-xl bg-surface-sunken p-2 text-sm">
             <span className="wrap-anywhere">{file.relativePath}</span>
             <span className="text-xs text-muted-foreground">{file.mimeType} · {formatBytes(file.bytes)}</span>
-            {selected.direction === "Received" && selected.status === "Completed" && (selected.localHost && onReveal ?
-              <Action className="min-h-12" onClick={() => void onReveal(selected, index).catch((error: Error) => toast.error(error.message))}>Show in folder</Action>
-              : onDownload && <Action className="min-h-12" onClick={() => void onDownload(selected, index).catch((error: Error) => toast.error(error.message))}>Download file</Action>)}
+            {selected.direction === "Received" && selected.status === "Completed" && <div className="flex flex-wrap gap-2">
+              {onReveal && <Action className="min-h-12" onClick={() => void onReveal(selected, index).catch((error: Error) => toast.error(error.message))}>Open saved file</Action>}
+              {onLocate && <Action className="min-h-12" onClick={() => void onLocate(selected, index).catch((error: Error) => toast.error(error.message))}>Locate file</Action>}
+              {onDownload && (!selected.localHost || !onReveal) && <Action className="min-h-12" onClick={() => void onDownload(selected, index).catch((error: Error) => toast.error(error.message))}>Download file</Action>}
+            </div>}
           </li>)}
         </ul>
         <div className="flex flex-wrap gap-2">

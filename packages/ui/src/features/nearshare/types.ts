@@ -25,6 +25,7 @@ export interface TransferFile {
   relativePath: string;
   bytes: number;
   mimeType: string;
+  sha256?: string;
 }
 
 export interface Transfer {

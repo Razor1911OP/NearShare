@@ -1,5 +1,6 @@
 import { stageInboxFile } from "@nearshare/host/inbox-file";
-import { app, ipcMain, nativeImage, shell } from "electron";
+import { ipcMain, nativeImage, shell } from "electron";
+import { checkIncomingSpace } from "./storage.mjs";
 import { join, dirname, resolve, sep, extname } from "node:path";
 import {
   mkdir,
@@ -10,7 +11,6 @@ import {
   stat,
   unlink,
   lstat,
-  statfs,
 } from "node:fs/promises";
 import { createReadStream } from "node:fs";
 import { createHash } from "node:crypto";
@@ -92,15 +92,51 @@ async function publish(source, dest) {
   await unlink(source);
 }
 
-export function registerInbox({ origin, requireLocalWindow, inbox, adminToken }) {
+export function registerInbox({ origin, requireLocalWindow, storage, adminToken }) {
   ipcMain.handle("nearshare:inbox", async (event, options) => {
     requireLocalWindow(event, origin);
     const { op, uploadId: id, relativePath: name, offset, bytes, sha256, next } = options;
-    const folder = inbox || join(app.getPath("downloads"), "NearShare");
-    await mkdir(folder, { recursive: true });
-    const root = await realpath(folder);
-    if (op === "list" && !adminToken) return { files: await list(root) };
+    if (op === "list" && !adminToken) {
+      const all = await Promise.all((await storage.receivedFolders()).map((folder) => list(folder).catch((error) => {
+        if (!["ENOENT", "ENODEV", "ERROR_NOT_READY"].includes(error.code)) throw error;
+        return [];
+      })));
+      return { files: [...new Map(all.flat().map((row) => [row.uploadId + "/" + row.relativePath, row])).values()] };
+    }
     if (!idPattern.test(id)) throw Error("Invalid transfer.");
+    if (!adminToken && op === "end-receive") {
+      storage.finish(id);
+      return {};
+    }
+    if (!adminToken && op === "prepare-receive") {
+      const { files } = options;
+      if (!Array.isArray(files) || !files.length || files.length > 10000) throw Error("Invalid incoming transfer.");
+      for (const file of files) {
+        validate(file.relativePath);
+        if (!Number.isSafeInteger(file.bytes) || file.bytes < 0) throw Error("Invalid file size.");
+      }
+      let bound = false;
+      try {
+        const folder = await storage.begin(id);
+        bound = true;
+        let needed = 0;
+        let largest = 0;
+        for (const file of files) {
+          const partial = join(folder, ".partial", id, createHash("sha256").update(file.relativePath).digest("hex"));
+          const offset = (await stat(partial).catch(() => null))?.size ?? 0;
+          needed += Math.max(0, file.bytes - offset);
+          largest = Math.max(largest, file.bytes);
+        }
+        await checkIncomingSpace(folder, needed, largest);
+      } catch (error) {
+        if (bound) storage.finish(id);
+        throw error;
+      }
+      return {};
+    }
+    const root = await realpath(await storage.folderFor(id)).catch(() => {
+      throw Error("The saved location is unavailable. Reconnect that drive or save a copy from the host.");
+    });
     let prefix = id;
     if (adminToken) {
       const response = await fetch(origin + "/api/history", {
@@ -135,9 +171,7 @@ export function registerInbox({ origin, requireLocalWindow, inbox, adminToken })
         const handle = await open(partial, "a", 0o600);
         await handle.close();
         const offset = (await stat(partial)).size;
-        const space = await statfs(root);
-        if (options.size - offset > space.bavail * space.bsize)
-          throw Error("Free up space in Downloads and reconnect.");
+        await checkIncomingSpace(root, options.size - offset, options.size);
         return { offset };
       }
       if (op === "write") {

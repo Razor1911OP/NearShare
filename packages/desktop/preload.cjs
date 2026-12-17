@@ -11,8 +11,10 @@ contextBridge.exposeInMainWorld("nearShareDesktop", {
   deviceId: () => ipcRenderer.invoke("nearshare:device-id"),
   discover: () => ipcRenderer.invoke("nearshare:discover"),
   inbox: (options) => ipcRenderer.invoke("nearshare:inbox", options),
+  storage: (operation, ask) => ipcRenderer.invoke("nearshare:storage", operation, ask),
   fixFirewall: () => ipcRenderer.invoke("nearshare:firewall"),
   revealInbox: (uploadId, relativePath) => ipcRenderer.invoke("nearshare:reveal-inbox", uploadId, relativePath),
+  locateFile: (fields) => ipcRenderer.invoke("nearshare:locate-file", fields),
 });
 contextBridge.exposeInMainWorld("nearShareHistory", {
   read: () => ipcRenderer.invoke("nearshare:history-read"),

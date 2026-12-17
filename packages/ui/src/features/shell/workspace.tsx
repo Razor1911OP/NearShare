@@ -21,12 +21,13 @@ import { useNearShare } from "@/features/nearshare/store";
 import { newId } from "@/features/nearshare/identity";
 import { getServerBase } from "@/features/nearshare/server-url";
 import { useTransportContext } from "@/features/nearshare/transport-provider";
-import { canDirect,nativeInbox } from "../transfers/direct";
+import { canDirect, inboxAction, nativeInbox } from "../transfers/direct";
 import { TopBar } from "./top-bar";
 import { AppearanceButton } from "./appearance";
 import { HistoryPanel } from "../history/history-panel";
 import type { HistoryEntry } from "../history/history";
 import { saveTransferFile } from "../transfers/save-file";
+import { StoragePanel } from "../transfers/storage-panel";
 
 const screens = sections;
 
@@ -37,6 +38,7 @@ function fromLocation(): Screen {
 
 export function Workspace({ hostHub, inbox, hostSessionAction }: { hostHub?: ReactNode; inbox?: ReactNode; hostSessionAction?: ReactNode }) {
   const { host, disconnect } = useTransportContext();
+  const transferring = useNearShare((state) => state.transfers.some((item) => item.state === "active"));
   const { devices, dragging, remoteDrag, setActiveDevice, setDragging, bridge } = useNearShare(useShallow((state) => ({
     devices: state.devices, dragging: state.dragging, remoteDrag: state.remoteDrag, setActiveDevice: state.setActiveDevice,
     setDragging: state.setDragging, bridge: state.bridge,
@@ -127,8 +129,14 @@ export function Workspace({ hostHub, inbox, hostSessionAction }: { hostHub?: Rea
         <div className="send-view" hidden={screen !== "send"}><SendScreen active={screen === "send"} onShare={showSend}
           resend={resend} onResendHandled={() => setResend(undefined)} /></div>
         <div hidden={screen !== "inbox"}>{inbox ?? ((screen==="inbox" || visited.has("inbox")) && <div className="space-y-4"><FileInbox onSend={showSend}/><TransfersPanel /></div>)}</div>
-        {(screen === "history" || visited.has("history")) && <div hidden={screen !== "history"}><HistoryPanel onReveal={host && window.nearShareDesktop
-          ? (entry, index) => window.nearShareDesktop!.revealInbox(entry.id, entry.files[index]!.relativePath) : undefined} onResend={(entry) => {
+        {(screen === "history" || visited.has("history")) && <div hidden={screen !== "history"}><HistoryPanel onReveal={nativeInbox() ? async (entry, index) => {
+          const relativePath = entry.files[index]!.relativePath;
+          if (window.nearShareDesktop) await window.nearShareDesktop.revealInbox(entry.id, relativePath);
+          else await inboxAction({ op: "open", uploadId: entry.id, relativePath });
+        } : undefined} onLocate={window.nearShareDesktop?.locateFile ? async (entry, index) => {
+          const file = entry.files[index]!;
+          await window.nearShareDesktop?.locateFile?.({ id: entry.id, name: file.relativePath, bytes: file.bytes, sha256: file.sha256 });
+        } : undefined} onResend={(entry) => {
           if (entry.status !== "Completed" && (entry.localHost !== Boolean(host) ||
               (!host && entry.hostBase !== (getServerBase() || location.origin)))) {
             toast.error("Reconnect to the original host to retry this transfer.");
@@ -144,6 +152,7 @@ export function Workspace({ hostHub, inbox, hostSessionAction }: { hostHub?: Rea
         <div hidden={screen !== "notes"}><NotesPanel threadId={threadId} setThreadId={setThreadId} /></div>
         <div hidden={screen !== "settings"} className="space-y-4">
           <Panel title="Appearance" hint="Choose a style, palette, and theme." action={<AppearanceButton />} />
+          <StoragePanel visible={screen === "settings"} transferring={transferring} />
           {nativeInbox() && <Panel title="NearShare Direct" hint={host?"Stream to the selected host inbox.":"Automatically save verified files from paired apps in your local NearShare inbox."}>
             <label className="flex items-center gap-3 text-sm"><input type="checkbox" defaultChecked={canDirect()} onChange={event=>{
               void window.nearShareDesktop?.preferences({"ns-direct":event.target.checked?"on":"off"}).catch(()=>{});

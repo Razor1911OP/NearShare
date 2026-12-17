@@ -73,6 +73,7 @@ export async function receiveDirect(uploadId: string, base: string) {
   const session = clientSession(base);
   if (!session) return;
   active.add(uploadId);
+  let prepared = false;
   let stop: (() => void) | undefined;
   const localId = "save-" + uploadId;
   const current = () => {
@@ -126,6 +127,10 @@ export async function receiveDirect(uploadId: string, base: string) {
     )
       throw Error("Invalid incoming transfer.");
     const total = info.files.reduce((n, f) => n + f.bytes, 0);
+    if (window.nearShareDesktop?.storage || Capacitor.isPluginAvailable("NearShareInboxStorage")) {
+      await inboxAction({ op: "prepare-receive", uploadId, files: info.files });
+      prepared = true;
+    }
     let received = 0;
     const report = () =>
       showProgress(
@@ -203,6 +208,7 @@ export async function receiveDirect(uploadId: string, base: string) {
     if (session === clientSession(base))
       toast.error(reason + " You can also save the file from the host inbox.");
   } finally {
+    if (prepared) await inboxAction({ op: "end-receive", uploadId }).catch(() => {});
     stop?.();
     active.delete(uploadId);
     samples.delete(localId);

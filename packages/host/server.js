@@ -29,7 +29,8 @@ const __dirname = path.dirname(__filename);
 
 const DEFAULT_PORT = 8787;
 const { version: VERSION } = JSON.parse(fs.readFileSync(path.join(__dirname, "package.json"), "utf8"));
-let PORT = Number(process.env.PORT || DEFAULT_PORT);
+const PREFERRED_PORT = Number(process.env.PORT || DEFAULT_PORT);
+let PORT = PREFERRED_PORT;
 const HOST = process.env.HOST || "0.0.0.0";
 const DEVICE_HOST = String(process.env.DEVICE_HOST || "").trim();
 // Resolve from the workspace, regardless of the launcher working directory.
@@ -388,6 +389,8 @@ fastify.get("/api/admin/state", async () => ({
   ...pairing.state(),
   devices: pairing.state().devices.map(({ id, name }) => ({ id, name, online: sockets.has(id) })),
   instance: serverDeviceId, inbox: INBOX_DIR, lanUrl: getPrimaryLanUrl(),
+  storageBusy: finalizing.size > 0,
+  portFallback: PREFERRED_PORT > 0 && PORT !== PREFERRED_PORT ? { preferred: PREFERRED_PORT, bound: PORT } : null,
   addresses: getLocalUrls(),
   transfers: [...resumableSessions.values()].filter((session) => session.status === "active")
     .slice(-50).map((session) => ({

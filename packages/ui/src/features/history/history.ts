@@ -161,7 +161,7 @@ export function historyFromUploads(uploads: HostUpload[], context: {
     const finishedAt = Date.parse(upload.receivedAt);
     if (!Number.isFinite(finishedAt)) return [];
     return [{
-      id: upload.uploadId, direction: sent ? "Sent" : "Received", files: upload.files.map(({ originalName, relativePath, bytes, mimeType }) => ({ originalName, relativePath, bytes, mimeType })),
+      id: upload.uploadId, direction: sent ? "Sent" : "Received", files: upload.files.map(({ originalName, relativePath, bytes, mimeType, sha256 }) => ({ originalName, relativePath, bytes, mimeType, sha256 })),
       bytes: upload.totalBytes, status: "Completed", verified: upload.verified === true, mode: upload.mode,
       startedAt: (upload.startedAt && Date.parse(upload.startedAt)) || finishedAt, finishedAt,
       host: context.host, localHost: context.localHost, hostBase: context.hostBase,
