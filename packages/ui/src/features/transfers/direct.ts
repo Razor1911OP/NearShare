@@ -61,11 +61,16 @@ async function append(data: Uint8Array, params: Record<string, unknown>, offset:
   // Bound bridge messages independently of the negotiated chunk size.
   for (let i = 0; i < data.length; i += 1048576) {
     const block = data.subarray(i, i + 1048576);
-    let binary = "";
-    for (let j = 0; j < block.length; j += 32768)
-      binary += String.fromCharCode(...block.subarray(j, j + 32768));
-    await inboxAction({ ...params, op: "write", base64: btoa(binary), offset: offset + i });
+    await inboxAction({ ...params, op: "write", base64: encodeBase64(block), offset: offset + i });
   }
+}
+
+function encodeBase64(block: Uint8Array & { toBase64?(): string }) {
+  if (typeof block.toBase64 === "function") return block.toBase64();
+  let binary = "";
+  for (let i = 0; i < block.length; i += 32768)
+    binary += String.fromCharCode(...block.subarray(i, i + 32768));
+  return btoa(binary);
 }
 
 export async function receiveDirect(uploadId: string, base: string) {
@@ -79,7 +84,7 @@ export async function receiveDirect(uploadId: string, base: string) {
   const current = () => {
     if (session !== clientSession(base)) throw Error("This session ended.");
   };
-  async function read(fields: object = {}) {
+  async function read<T>(fields: object, consume: (response: Response) => Promise<T>) {
     const limit = Date.now() + 120000;
     let retry = 0;
     while (Date.now() < limit) {
@@ -88,10 +93,16 @@ export async function receiveDirect(uploadId: string, base: string) {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ uploadId, ...fields }),
-        signal: AbortSignal.timeout(30000),
+        signal: AbortSignal.timeout(Math.min(30000, Math.max(1, limit - Date.now()))),
       }).catch(() => null);
-      if (response?.status === 200) return response;
-      await response?.body?.cancel();
+      if (response?.status === 200) {
+        try {
+          return await consume(response);
+        } catch {
+          // Retry the same response before writing any bytes from it.
+        }
+      }
+      await response?.body?.cancel().catch(() => {});
       if (
         response &&
         response.status >= 400 &&
@@ -105,13 +116,14 @@ export async function receiveDirect(uploadId: string, base: string) {
     }
     throw Error("Transfer paused. Reconnect or resume on the sender.");
   }
+  const metadata = () => read<Detail>({}, (response) => response.json());
   try {
     while (active.size > 2 && [...active].indexOf(uploadId) > 1) {
       await sleep(200);
       current();
     }
     stop = await nativeTransfer();
-    const info: Detail = await (await read()).json();
+    const info = await metadata();
     if (
       !Number.isSafeInteger(info.chunkSize) ||
       info.chunkSize < 65536 ||
@@ -127,6 +139,7 @@ export async function receiveDirect(uploadId: string, base: string) {
     )
       throw Error("Invalid incoming transfer.");
     const total = info.files.reduce((n, f) => n + f.bytes, 0);
+    if (!Number.isSafeInteger(total)) throw Error("Invalid incoming transfer size.");
     if (window.nearShareDesktop?.storage || Capacitor.isPluginAvailable("NearShareInboxStorage")) {
       await inboxAction({ op: "prepare-receive", uploadId, files: info.files });
       prepared = true;
@@ -158,18 +171,19 @@ export async function receiveDirect(uploadId: string, base: string) {
       }
       pending.push({ args, fileIndex });
       let offset = state.offset ?? 0;
+      if (!Number.isSafeInteger(offset) || offset < 0 || offset > file.bytes)
+        throw Error("Invalid saved range.");
       received += offset;
-      if (offset > file.bytes) throw Error("Invalid saved range.");
       while (offset < file.bytes) {
         const chunkIndex = Math.floor(offset / info.chunkSize);
-        const response = await read({ fileIndex, chunkIndex });
         const length = Math.min(info.chunkSize, file.bytes - chunkIndex * info.chunkSize);
-        if (Number(response.headers.get("Content-Length")) !== length)
-          throw Error("Unexpected Direct range.");
-        const body = await response.arrayBuffer().catch(() => null);
-        if (!body) throw Error("The connection dropped during a chunk. Reconnect to resume.");
-        const bytes = new Uint8Array(body);
-        if (bytes.length !== length) throw Error("Incomplete Direct range.");
+        const bytes = await read({ fileIndex, chunkIndex }, async (response) => {
+          if (Number(response.headers.get("Content-Length")) !== length)
+            throw Error("Unexpected Direct range.");
+          const body = await response.arrayBuffer();
+          if (body.byteLength !== length) throw Error("Incomplete Direct range.");
+          return new Uint8Array(body);
+        });
         current();
         const tail = bytes.subarray(offset % info.chunkSize);
         await append(tail, args, offset);
@@ -182,7 +196,7 @@ export async function receiveDirect(uploadId: string, base: string) {
     const deadline = Date.now() + 600000;
     while (!result.files[0]?.sha256 && Date.now() < deadline) {
       await sleep(250);
-      result = await (await read()).json();
+      result = await metadata();
     }
     for (const { args, fileIndex } of pending) {
       current();

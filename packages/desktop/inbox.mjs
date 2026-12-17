@@ -117,16 +117,24 @@ export function registerInbox({ origin, requireLocalWindow, storage, adminToken 
       }
       let bound = false;
       try {
-        const folder = await storage.begin(id);
+        const selected = await storage.begin(id);
         bound = true;
+        const folder = await realpath(selected);
         let needed = 0;
         let largest = 0;
         for (const file of files) {
+          const current = await inside(folder, id + "/" + file.relativePath).then(stat).catch((error) => {
+            if (error.code !== "ENOENT") throw error;
+            return null;
+          });
+          // Completed files still have their size and digest checked in begin.
+          if (current?.isFile() && current.size === file.bytes) continue;
           const partial = join(folder, ".partial", id, createHash("sha256").update(file.relativePath).digest("hex"));
           const offset = (await stat(partial).catch(() => null))?.size ?? 0;
           needed += Math.max(0, file.bytes - offset);
           largest = Math.max(largest, file.bytes);
         }
+        if (!Number.isSafeInteger(needed)) throw Error("Invalid incoming transfer size.");
         await checkIncomingSpace(folder, needed, largest);
       } catch (error) {
         if (bound) storage.finish(id);
@@ -190,7 +198,9 @@ export function registerInbox({ origin, requireLocalWindow, storage, adminToken 
           await handle.close();
         }
       } else {
-        if ((await stat(partial)).size !== options.size || (await digest(partial)) !== sha256) {
+        if ((await stat(partial)).size !== options.size)
+          throw Error("Incoming file is incomplete. Reconnect to resume.");
+        if ((await digest(partial)) !== sha256) {
           await unlink(partial);
           throw Error("Direct checksum mismatch. Save a verified copy from the host.");
         }

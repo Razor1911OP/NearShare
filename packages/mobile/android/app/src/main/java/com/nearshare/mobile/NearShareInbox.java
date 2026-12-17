@@ -16,7 +16,9 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.*;
 import java.security.MessageDigest;
 import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
 import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -85,20 +87,18 @@ public final class NearShareInbox extends Plugin {
         if (op.equals("prepare-receive")) {
             org.json.JSONArray files = call.getData().optJSONArray("files");
             if (files == null || files.length() < 1 || files.length() > 10000) throw new IOException("Invalid incoming files");
-            long total = 0;
+            Map<String, Long> sizes = new LinkedHashMap<>();
             long remaining = 0;
             for (int i = 0; i < files.length(); i++) {
                 var file = files.getJSONObject(i);
                 String relativePath = file.getString("relativePath");
                 File destination = resolve(dir, relativePath);
                 long bytes = file.getLong("bytes");
-                if (bytes < 0) throw new IOException("Invalid file size");
+                if (bytes < 0 || sizes.putIfAbsent(relativePath, bytes) != null) throw new IOException("Invalid incoming file list");
                 long saved = destination.isFile() ? destination.length() : partPath(staging, relativePath).length();
-                total = Math.addExact(total, bytes);
                 remaining = Math.addExact(remaining, Math.max(0, bytes - saved));
             }
-            if (remaining > getContext().getFilesDir().getUsableSpace()) throw new IOException("Free up space for the verified app inbox copy.");
-            storage.begin(id, total, staging.isDirectory() || dir.isDirectory());
+            storage.begin(id, sizes, remaining, staging.isDirectory() || dir.isDirectory());
             return result;
         }
         File target=resolve(dir,name);
@@ -127,7 +127,8 @@ public final class NearShareInbox extends Plugin {
                 try(OutputStream output=new FileOutputStream(part,true)){output.write(data);}
                 break;
             case "finish":
-                if(part.length()!=size||!digest(part).equals(sha)){
+                if (!part.isFile() || part.length() != size) throw new IOException("Incoming file is incomplete. Reconnect to resume.");
+                if (!digest(part).equals(sha)) {
                     part.delete();
                     throw new IOException("Checksum mismatch. Save a verified copy from the host.");
                 }

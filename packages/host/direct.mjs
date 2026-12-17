@@ -124,10 +124,11 @@ export function installDirect({ fastify, sockets, sessions, history, hostId, sen
       !device ||
       !s?.direct ||
       s.targetRole !== "client" ||
-      s.targetId !== device ||
-      !capable(device)
+      s.targetId !== device
     )
       return reply.code(403).send({ error: "Direct transfer unavailable for this device." });
+    if (!capable(device))
+      return reply.code(503).send({ error: "Waiting for the recipient to reconnect." });
     if (ack === true && completed) {
       if (!completed.delivered && sockets.has(completed.senderId)) {
         send(sockets.get(completed.senderId), { type: "direct-saved", uploadId });

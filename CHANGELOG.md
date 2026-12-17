@@ -4,6 +4,14 @@ Changes follow the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) form
 
 ## [Unreleased]
 
+## [0.4.1-preview.2]
+
+### Fixed
+
+- Retry interrupted Direct responses before writing the affected range. Keep partial files when finalization finds an incomplete receive.
+- Validate Android's saved folder before receiving, reopen the picker at the last selected folder where supported, and account for both the app inbox and exported copy on shared storage.
+- Exclude already-saved files from the remaining space estimate when resuming a Windows Direct receive.
+
 ## [0.4.1-preview.1]
 
 ### Added
