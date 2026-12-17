@@ -1,7 +1,7 @@
 {
   "name": "@nearshare/desktop",
   "productName": "NearShare",
-  "version": "0.4.0-preview.5",
+  "version": "0.4.0",
   "description": "NearShare LAN file sharing host",
   "author": "NearShare",
   "private": true,
