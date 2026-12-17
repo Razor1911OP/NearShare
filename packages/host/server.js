@@ -185,8 +185,10 @@ fastify.addHook("onRequest", async (request, reply) => {
   }
   if (!request.clientSession && request.method === "GET" && pathname.startsWith("/api/download/")) {
     const grant = downloadGrants.get(new URL(request.url, "http://nearshare").searchParams.get("ticket"));
-    if (grant?.expiresAt > Date.now() && grant.pathname === pathname &&
-        (grant.admin ? fromLoopback(request) : permitsScope(pairing.client(grant.token), "receive"))) return;
+    if (grant?.expiresAt > Date.now() && grant.pathname === pathname) {
+      if (grant.admin && fromLoopback(request)) return;
+      if (!grant.admin) request.clientSession = pairing.client(grant.token);
+    }
   }
   if (!request.clientSession) return reply.code(401).send({ ok: false, error: "Pair with this host to continue." });
   const method = request.method === "HEAD" ? "GET" : request.method;
@@ -1041,13 +1043,18 @@ function sendDownload(request, reply, uploadId, filePath) {
 
   const basename = path.basename(file.relativePath);
   if (request.privateHttp) request.privateDownloadBytes = file.bytes;
+  const session = request.privateHttp ? null : request.clientSession;
+  const signal = session && AbortSignal.any([
+    session.revoked.signal,
+    AbortSignal.timeout(Math.max(0, session.expiresAt - Date.now())),
+  ]);
   return reply
     .header(
       "Content-Disposition",
       `attachment; filename="${basename.replace(/["\\]/g, "_")}"; filename*=UTF-8''${encodeURIComponent(basename)}`,
     )
     .type(file.mimeType)
-    .send(fs.createReadStream(abs));
+    .send(fs.createReadStream(abs, signal ? { signal } : undefined));
 }
 
 // SPA fallback — serve index.html for unknown GET routes

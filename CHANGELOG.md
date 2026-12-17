@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.0-preview.2 · Local review
+
+- Stop active Turbo downloads when the Host revokes the client. Keep browser download tickets tied to the paired device for the whole download.
+
 ## 0.4.0-preview.1 · Local review
 
 - Added independent Material and Glass styles, 12 palettes, Android wallpaper colors, and reduced background effects.

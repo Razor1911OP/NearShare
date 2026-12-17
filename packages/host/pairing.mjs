@@ -87,7 +87,7 @@ export function createPairing(instance, onAudit, { initialApproval, initialPriva
     const token = secret();
     const session = {
       device, expiresAt: Date.now() + sessionDuration, role: "client", scopes, ...extra,
-      ...(extra.privateKey ? { revoked: new AbortController() } : {}),
+      revoked: new AbortController(),
     };
     clients.set(digest(token).toString("hex"), session);
     return { token, expiresAt: session.expiresAt, role: session.role, scopes };

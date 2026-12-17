@@ -2,6 +2,20 @@
 
 The acceptance runs use isolated inboxes. The fresh manual launcher starts in production mode with an empty inbox, no paired clients, approval enabled, and self-pairing denied. The existing inbox is outside the test runs.
 
+## 17 December 2026 · local preview audit
+
+| Requirement | Verified evidence |
+| --- | --- |
+| Fresh isolated start | The 0.4.0-preview.2 Windows launcher reported a new inbox with zero records and no paired devices. Approval was enabled. In a local check against the bound Wi-Fi address, Join returned 200 and Host redirected to Join. The unauthenticated loopback admin API returned 403. |
+| Separate roles and protected pairing | The 17 protocol and diagnostics tests passed. They exercise loopback admin credentials, rejection of LAN admin access, default approval, denial, expiration, one-time codes, per-IP backoff and lockout, audit entries, self-pair rejection and its development exception, scoped client grants, Private code exchange, and WebSocket revocation. The Android build exported Join only. |
+| Client persistence | A Windows Electron vault test recovered the encrypted client credential after force-stop, cleared it on request, and kept the same client device ID across new Join sessions. An Android 36 emulator restored a Private session and its history after force-stop, then returned to Join after host revocation. |
+| Transfers, resume and inbox | On the Windows PC, Turbo and Private Direct each resumed a 2,147,483,665-byte transfer after a host restart. The test restored history, downloaded the complete file, and checked its SHA-256. The protocol tests recovered older inbox manifests and rejected missing or truncated chunks during resume. The separate two history and inbox tests passed. |
+| Revocation during a download | The Turbo browser ticket continues to carry the client session after the request begins. Revocation stops the active download and invalidates the ticket. The Windows large-file check observed the interruption in both ticketed Turbo and Private mode. |
+
+The Android emulator also decoded a Private QR image, waited for explicit pairing and approval, passed the connection diagnostics, received a nested Direct file, and finished a 24 MiB Private upload with the display off. The Windows LAN URL check ran on the PC itself. Pairing and transfer over Wi-Fi or a hotspot on a physical Android phone remain unverified.
+
+## Earlier acceptance runs
+
 | Requirement | Evidence |
 | --- | --- |
 | Desktop role selection and separate interfaces | The packaged Windows launcher showed Join and Host. The packaged Host Hub opened with its local identity and had no code-entry field. The LAN URL redirected to Join. The Android static export contained no Host route or admin UI markers. |

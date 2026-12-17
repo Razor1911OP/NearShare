@@ -202,10 +202,23 @@ try {
   }
   assert.equal(size, bytes);
   assert.equal(received.digest("hex"), digest);
-  if (privateMode) {
-    const interrupted = (await fetchDownload()).body.getReader();
+  {
+    let ticketPath;
+    if (!privateMode) {
+      const ticket = await request("/api/download-ticket", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ uploadId, relativePath: "nested/test.bin" }),
+      });
+      ticketPath = (await ticket.json()).path;
+    }
+    const response = ticketPath ? await fetch(base + ticketPath) : await fetchDownload();
+    assert.equal(response.status, 200);
+    const interrupted = response.body.getReader();
     try {
-      assert.equal((await interrupted.read()).value.byteLength, chunkSize);
+      const first = await interrupted.read();
+      assert.equal(first.done, false);
+      assert.ok(first.value.byteLength > 0);
+      if (privateMode) assert.equal(first.value.byteLength, chunkSize);
       const removal = await fetch(base + "/api/admin/devices/" + encodeURIComponent(otherSender), {
         method: "DELETE", headers: { Authorization: `Bearer ${admin}` },
       });
@@ -213,7 +226,8 @@ try {
       await assert.rejects(async () => {
         while (!(await interrupted.read()).done) { /* Drain records already in flight. */ }
       });
-      console.log("PASS: revoking the client interrupted its in-flight Private download");
+      if (ticketPath) assert.equal((await fetch(base + ticketPath)).status, 401);
+      console.log(`PASS: revocation interrupted the in-flight ${privateMode ? "Private" : "ticketed Turbo"} download`);
     } finally {
       await interrupted.cancel().catch(() => {});
       interrupted.releaseLock();
