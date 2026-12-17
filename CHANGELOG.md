@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.0-preview.3 · Local review
+
+- Apply client revocation to uploads already being received or assembled. Keep acknowledged resumable chunks and discard incomplete legacy multipart uploads.
+
 ## 0.4.0-preview.2 · Local review
 
 - Stop active Turbo downloads when the Host revokes the client. Keep browser download tickets tied to the paired device for the whole download.

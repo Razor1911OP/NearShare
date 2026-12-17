@@ -154,6 +154,16 @@ const clientApiScopes = new Map([
 ]);
 const permitsScope = (session, scope) => session?.role === "client" && (scope === null || session.scopes.includes(scope));
 const downloadGrants = new Map();
+function clientTransferSignal(request) {
+  if (request.privateHttp) return request.privateHttp.signal;
+  const session = request.clientSession;
+  if (!session) return undefined;
+  return AbortSignal.any([
+    session.revoked.signal,
+    AbortSignal.timeout(Math.max(0, session.expiresAt - Date.now())),
+  ]);
+}
+
 function fromLoopback(request) {
   const ip = request.raw.socket.remoteAddress?.replace(/^::ffff:/, "") || "";
   try {
@@ -194,6 +204,13 @@ fastify.addHook("onRequest", async (request, reply) => {
   const method = request.method === "HEAD" ? "GET" : request.method;
   if (!permitsScope(request.clientSession, clientApiScopes.get(`${method} ${request.routeOptions.url}`))) {
     return reply.code(403).send({ ok: false, error: "This client session does not have access to that operation." });
+  }
+});
+// Body parsing can outlast the authorization decision in onRequest.
+fastify.addHook("preHandler", async (request, reply) => {
+  const session = request.clientSession;
+  if (session && (session.revoked.signal.aborted || session.expiresAt <= Date.now())) {
+    return reply.code(401).send({ ok: false, error: "The client session ended." });
   }
 });
 
@@ -520,6 +537,9 @@ fastify.post("/api/upload/session/start", async (request, reply) => {
       existing.files.every((f, i) => f.signature === files[i].signature);
 
     if (matches) {
+      if (finalizing.has(existing.uploadId)) {
+        return reply.code(409).send({ ok: false, error: "Wait for the current finalization attempt to finish, then retry." });
+      }
       if (recovery) {
         existing.senderId = senderId;
         existing.senderName = senderName;
@@ -779,26 +799,29 @@ fastify.post("/api/upload/session/:uploadId/complete", async (request, reply) =>
   }
   finalizing.add(uploadId);
 
+  const signal = clientTransferSignal(request);
   const savedFiles = [];
   let totalBytes = 0;
 
   try {
     for (let i = 0; i < session.files.length; i++) {
+      signal?.throwIfAborted();
       const f = session.files[i];
       const dest = path.join(session.uploadRoot, f.relativePath);
       assertInside(session.uploadRoot, dest);
       await fs.promises.mkdir(path.dirname(dest), { recursive: true });
 
       let fileSha256;
-      if(session.direct)fileSha256=await verifyStaged(session,i);
+      if(session.direct)fileSha256=await verifyStaged(session,i,signal);
       else {
       const fd = await fs.promises.open(dest, "w");
       const hash = crypto.createHash("sha256");
       try {
         for (let c = 0; c < f.totalChunks; c++) {
+          signal?.throwIfAborted();
           const partPath = path.join(session.chunksRoot, `f-${i}`, `c-${c}.part`);
           assertInside(session.uploadRoot, partPath);
-          const data = await fs.promises.readFile(partPath);
+          const data = await fs.promises.readFile(partPath, { signal });
           hash.update(data);
           await fd.writeFile(data);
         }
@@ -829,9 +852,11 @@ fastify.post("/api/upload/session/:uploadId/complete", async (request, reply) =>
 
     if(session.direct){
       for(const [i,file] of session.files.entries()){
+        signal?.throwIfAborted();
         await fs.promises.rename(stagingPath(session,i),path.join(session.uploadRoot,file.relativePath));
       }
     }
+    signal?.throwIfAborted();
     const sender = session.senderId ? pairedDevices.get(session.senderId) : null;
     if (sender) {
       sender.lastSeenAt = new Date().toISOString();
@@ -884,6 +909,9 @@ fastify.post("/api/upload/session/:uploadId/complete", async (request, reply) =>
     if(session.direct && session.status==="active"){
       for(const i of session.files.keys()) await restoreStaging(session,i);
     }
+    if (signal?.aborted && session.status === "active") {
+      return reply.code(401).send({ ok: false, error: "The client session ended. Staged chunks are available for resume." });
+    }
     fastify.log.error({ err, uploadId }, "Session finalize failed");
     reply.code(500);
     return { ok: false, error: err.message || "Failed to finalize upload." };
@@ -916,7 +944,11 @@ fastify.post("/api/upload", async (request, reply) => {
   const savedFiles = [];
   let totalBytes = 0;
 
+  const signal = clientTransferSignal(request);
+  const abortUpload = () => request.raw.destroy();
+  signal?.addEventListener("abort", abortUpload, { once: true });
   try {
+    signal?.throwIfAborted();
     for await (const part of request.parts()) {
       if (part.type === "field") {
         applyMeta(meta, part.fieldname, part.value);
@@ -932,7 +964,7 @@ fastify.post("/api/upload", async (request, reply) => {
       const dest = path.join(uploadRoot, relName);
       assertInside(uploadRoot, dest);
       await fs.promises.mkdir(path.dirname(dest), { recursive: true });
-      await pipeline(part.file, fs.createWriteStream(dest));
+      await pipeline(part.file, fs.createWriteStream(dest), { signal });
 
       const stat = await fs.promises.stat(dest);
       totalBytes += stat.size;
@@ -944,6 +976,7 @@ fastify.post("/api/upload", async (request, reply) => {
       });
     }
 
+    signal?.throwIfAborted();
     if (!savedFiles.length) {
       await fs.promises.rm(uploadRoot, { recursive: true, force: true });
       reply.code(400);
@@ -983,10 +1016,16 @@ fastify.post("/api/upload", async (request, reply) => {
     deliverUpload(record);
     return { ok: true, upload: record };
   } catch (err) {
-    fastify.log.error({ err }, "Upload failed");
+    if (!signal?.aborted) fastify.log.error({ err }, "Upload failed");
     await fs.promises.rm(uploadRoot, { recursive: true, force: true });
+    if (signal?.aborted) {
+      if (request.raw.destroyed) return reply.hijack();
+      return reply.code(401).send({ ok: false, error: "The client session ended." });
+    }
     reply.code(err.statusCode || 500);
     return { ok: false, error: err.message || "Upload failed." };
+  } finally {
+    signal?.removeEventListener("abort", abortUpload);
   }
 });
 
@@ -1043,11 +1082,7 @@ function sendDownload(request, reply, uploadId, filePath) {
 
   const basename = path.basename(file.relativePath);
   if (request.privateHttp) request.privateDownloadBytes = file.bytes;
-  const session = request.privateHttp ? null : request.clientSession;
-  const signal = session && AbortSignal.any([
-    session.revoked.signal,
-    AbortSignal.timeout(Math.max(0, session.expiresAt - Date.now())),
-  ]);
+  const signal = request.privateHttp ? undefined : clientTransferSignal(request);
   return reply
     .header(
       "Content-Disposition",

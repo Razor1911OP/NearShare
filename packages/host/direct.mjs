@@ -33,14 +33,14 @@ export async function writeRange(session, index, offset, bytes) {
   }
 }
 
-export async function verifyStaged(session, index) {
+export async function verifyStaged(session, index, signal) {
   const path = stagingPath(session, index);
   const size = session.files[index].bytes;
   const actual = (await stat(path)).size;
   if (actual < size) throw new Error("Incomplete staged file. Resume the transfer.");
   if (actual > size) await truncate(path, size);
   const hash = createHash("sha256");
-  for await (const block of createReadStream(path, { highWaterMark: 1024 * 1024 }))
+  for await (const block of createReadStream(path, { highWaterMark: 1024 * 1024, signal }))
     hash.update(block);
   return hash.digest("hex");
 }

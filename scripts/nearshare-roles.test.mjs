@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, rm, realpath, rmdir, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, realpath, rmdir, stat, writeFile } from "node:fs/promises";
 import { tmpdir, networkInterfaces } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { createServer } from "node:net";
@@ -51,7 +51,7 @@ async function fixture(env, run) {
       redirect: "manual", ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     const state = async () => (await request("/api/admin/state", { token: admin })).json();
-    return { base, admin, request, state, restart: async () => { await stop(); return start(); } };
+    return { base, admin, inbox, request, state, restart: async () => { await stop(); return start(); } };
   }
   try {
     await run(await start());
@@ -62,6 +62,68 @@ async function fixture(env, run) {
   }
 }
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+test("revocation cancels a streaming upload and keeps acknowledged chunks resumable", async () => {
+  await fixture({ NEARSHARE_DEV_ALLOW_SELF_PAIR: "1", NODE_ENV: "test" }, async ({ base, admin, inbox, request, state }) => {
+    const deviceId = "upload-client";
+    assert.equal((await request("/api/admin/settings", { token: admin, body: { approval: false } })).status, 200);
+    const pair = async () => {
+      const response = await request("/api/pair", { body: { code: (await state()).code, deviceId, name: "Upload client" } });
+      assert.equal(response.status, 200);
+      return (await response.json()).token;
+    };
+    const token = await pair();
+    const metadata = { preferredChunkSize: 64 * 1024, files: [{ name: "resumable.bin", size: 65537 }] };
+    const start = await request("/api/upload/session/start", { token, body: metadata });
+    assert.equal(start.status, 200);
+    const { uploadId } = await start.json();
+    const chunk = await fetch(`${base}/api/upload/session/${uploadId}/chunk?fileIndex=0&chunkIndex=0`, {
+      method: "PUT",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/octet-stream" },
+      body: Buffer.alloc(65536, 5),
+    });
+    assert.equal(chunk.status, 200);
+    const boundary = "nearshare-test-boundary";
+    const encoder = new TextEncoder();
+    let source;
+    const body = new ReadableStream({ start(controller) { source = controller; } });
+    source.enqueue(encoder.encode(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="streaming.bin"\r\nContent-Type: application/octet-stream\r\n\r\n`));
+    source.enqueue(Buffer.alloc(65536, 7));
+    const cancelled = fetch(base + "/api/upload", {
+      method: "POST", duplex: "half", body,
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": `multipart/form-data; boundary=${boundary}` },
+      signal: AbortSignal.timeout(10000),
+    }).then(response => ({ status: response.status }), error => ({ error }));
+    try {
+      let partial;
+      for (let attempt = 0; attempt < 100 && !partial; attempt++) {
+        for (const dir of await readdir(inbox, { withFileTypes: true })) {
+          if (!dir.isDirectory()) continue;
+          const path = join(inbox, dir.name, "streaming.bin");
+          if ((await stat(path).catch(() => null))?.size > 0) partial = path;
+        }
+        if (!partial) await delay(25);
+      }
+      assert.ok(partial, "Host is writing the streaming upload");
+      assert.equal((await request(`/api/admin/devices/${deviceId}`, { method: "DELETE", token: admin })).status, 200);
+      const result = await cancelled;
+      assert.ok(result.status === 401 || (result.error && result.error.name !== "TimeoutError"), "Revocation ends the active request");
+      for (let attempt = 0; attempt < 100 && await stat(partial).catch(() => null); attempt++) await delay(25);
+      await assert.rejects(stat(partial), { code: "ENOENT" });
+      assert.deepEqual((await (await request("/api/history", { token: admin })).json()).uploads, []);
+      const freshToken = await pair();
+      const resume = await request("/api/upload/session/start", {
+        token: freshToken, body: { ...metadata, resumeUploadId: uploadId },
+      });
+      assert.equal(resume.status, 200);
+      const resumed = await resume.json();
+      assert.equal(resumed.uploadId, uploadId);
+      assert.deepEqual(resumed.files[0].uploadedChunks, [0]);
+    } finally {
+      try { source.close(); } catch {}
+    }
+  });
+});
 function event(socket, name) {
   return Promise.race([once(socket, name), delay(5000).then(() => { throw new Error("WebSocket event missing: " + name); })]);
 }

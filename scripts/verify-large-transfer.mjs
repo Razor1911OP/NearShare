@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
-import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, realpath, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, basename, join } from "node:path";
 import { once } from "node:events";
@@ -9,6 +9,10 @@ import { startPrivatePairing } from "../packages/shared/private-pairing.mjs";
 import { openPairingReply } from "../packages/shared/private-record.mjs";
 import { privateFetch } from "../packages/shared/private-fetch.mjs";
 
+const revokeDuringFinalize = process.argv.includes("--revoke-during-finalize");
+if (revokeDuringFinalize && process.argv.some(arg => ["--private", "--direct"].includes(arg))) {
+  throw new Error("The finalization revocation check observes Turbo's assembled file. Run it without --private or --direct.");
+}
 const temp = await realpath(tmpdir());
 const inbox = await mkdtemp(join(temp, "nearshare-transfer-check-"));
 const port = 18787;
@@ -172,9 +176,37 @@ try {
     expected.update(block.subarray(0, Math.min(chunkSize, bytes - index * chunkSize)));
   }
   const digest = expected.digest("hex");
-  const { upload } = await (await request(endpoint + "/complete", {
+  const finalize = {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sha256s: [digest] }),
-  })).json();
+  };
+  if (revokeDuringFinalize) {
+    const folder = (await readdir(inbox, { withFileTypes: true }))
+      .find(entry => entry.isDirectory() && entry.name.endsWith(uploadId.slice(0, 8)));
+    assert.ok(folder);
+    const destination = join(inbox, folder.name, "nested", "test.bin");
+    const completion = fetch(base + endpoint + "/complete", {
+      ...finalize, headers: { ...finalize.headers, Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(30000),
+    });
+    let started = false;
+    for (let attempt = 0; attempt < 500 && !started; attempt++) {
+      const file = await stat(destination).catch(() => null);
+      started = Boolean(file && file.size > 0 && file.size < bytes);
+      if (!started) await new Promise(resolve => setTimeout(resolve, 5));
+    }
+    assert.ok(started, "Host started assembling the file");
+    const removal = await fetch(base + "/api/admin/devices/" + encodeURIComponent(otherSender), {
+      method: "DELETE", headers: { Authorization: `Bearer ${admin}` },
+    });
+    assert.equal(removal.status, 200);
+    assert.equal((await completion).status, 401);
+    token = await pair(otherSender);
+    const retry = await session({ ...metadata, resumeUploadId: uploadId });
+    assert.equal(retry.uploadId, uploadId);
+    assert.equal(retry.files[0].uploadedChunks.length, total);
+    console.log("PASS: revocation stopped Turbo finalization and re-pairing recovered every acknowledged chunk");
+  }
+  const { upload } = await (await request(endpoint + "/complete", finalize)).json();
   assert.equal(upload.files[0].sha256, digest);
   assert.equal(upload.verified, true);
   assert.equal(Boolean(upload.direct),direct);

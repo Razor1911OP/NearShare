@@ -14,6 +14,16 @@ The acceptance runs use isolated inboxes. The fresh manual launcher starts in pr
 
 The Android emulator also decoded a Private QR image, waited for explicit pairing and approval, passed the connection diagnostics, received a nested Direct file, and finished a 24 MiB Private upload with the display off. The Windows LAN URL check ran on the PC itself. Pairing and transfer over Wi-Fi or a hotspot on a physical Android phone remain unverified.
 
+### Upload revocation in 0.4.0-preview.3
+
+The fresh Windows host used a new empty inbox with approval enabled. Both packaged Windows roles opened, the Host Hub had no code-entry field, and the Electron vault restored the encrypted client credential after a forced exit. The Android export included only the Join page.
+
+All 18 protocol and diagnostics tests passed, along with both history and inbox tests. The new protocol check revoked an authenticated client while the host was writing a multipart file. The host stopped the upload and removed the partial file. The client paired again and recovered the chunks it had already uploaded through the resumable protocol.
+
+The Windows large-file check also revoked a client during Turbo finalization. The host stopped the assembly and kept the original upload ID and every acknowledged chunk. Run `node scripts/verify-large-transfer.mjs --host-device --revoke-during-finalize` to repeat this check. The regular Windows checks resumed after restart and verified 2,147,483,665 bytes in Turbo and Private Direct, then observed revocation interrupting an active download in each mode.
+
+Physical Android camera, pairing, and Wi-Fi transfer remain pending. The Windows installer is unsigned and the Android package uses the same debug certificate as the earlier local previews.
+
 ## Earlier acceptance runs
 
 | Requirement | Evidence |
