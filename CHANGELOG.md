@@ -4,6 +4,23 @@ Changes follow the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) form
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-17
+
+### Added
+
+- Added Material 3 and Liquid Glass, 12 palettes with coordinated light and dark variants, and live QR scanning with an offline decoder.
+- Added a top transfer card with progress and outgoing Pause and Cancel controls.
+
+### Changed
+
+- Reworked the sliding tab pill and added an Android landscape rail that responds to keyboard visibility.
+- Scoped the consented Windows LAN firewall action to the executable, bound port and local subnet.
+
+### Fixed
+
+- Kept Android running when switching styles and kept the Join form open when its Appearance panel closes.
+- Restored Pause and Cancel after resuming the same upload. Revoking a client ends its active uploads and downloads.
+
 ## [0.4.0-preview.5]
 
 ### Fixed

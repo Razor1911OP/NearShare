@@ -6,7 +6,7 @@ Share files, folders, clipboard text and notes between devices on your local net
 
 [![GitHub prerelease](https://img.shields.io/github/v/release/Razor1911OP/NearShare?include_prereleases)](https://github.com/Razor1911OP/NearShare/releases) [![Release downloads](https://img.shields.io/github/downloads/Razor1911OP/NearShare/total)](https://github.com/Razor1911OP/NearShare/releases) [![Open issues](https://img.shields.io/github/issues/Razor1911OP/NearShare)](https://github.com/Razor1911OP/NearShare/issues)
 
-**[Get the Windows installer or Android APK](https://github.com/Razor1911OP/NearShare/releases/tag/v0.3.0).** GitHub has the **0.3.0 prerelease**. This development branch builds **0.4.0-preview.5** locally.
+**[Get NearShare 0.4.0 for Windows or Android](https://github.com/Razor1911OP/NearShare/releases/tag/v0.4.0).**
 
 [Quick start](#quick-start) · [Platform support](#platform-support) · [How it works](#how-it-works) · [Transfer modes](#transfer-modes) · [Security](#security-and-privacy) · [Troubleshooting](#troubleshooting) · [Development](#development) · [Project status](#project-status)
 
@@ -21,7 +21,7 @@ Share files, folders, clipboard text and notes between devices on your local net
 3. Scan the QR code or enter the six digits and confirm. Approve the device on Windows. The new client appears in **Devices**.
 4. Open **Send**, pick a file or folder, choose the recipient and send. The transfer card shows progress. Open **Inbox** on the receiving device to find the completed transfer.
 
-The Windows installer is unsigned. The Android release asset is debug-signed. See the [release notes](docs/release-0.3.0.md) and [test evidence](docs/verification-0.3.0.md).
+The Windows installer is unsigned. The Android release asset is debug-signed. See the [release notes](docs/release-0.4.0.md) and the [preview verification report](docs/verification-0.4.0-preview.5.md).
 
 ## Platform support
 
@@ -153,7 +153,7 @@ The [CI workflow](.github/workflows/check.yml) runs type checks, protocol and hi
 | Hosting and reconnection | Windows and the standalone Fastify host are available. Native Android hosting, browser hosting and remembered pairing across host restarts are planned. |
 | macOS, Linux and iOS | Packaging or native project configuration is present. Installation and device verification are pending. |
 
-[Verification for the local preview](docs/verification-0.4.0-preview.5.md) · [Release history](CHANGELOG.md)
+[Verification for the 0.4 series](docs/verification-0.4.0-preview.5.md) · [Release history](CHANGELOG.md)
 
 ## Contributing and license
 
