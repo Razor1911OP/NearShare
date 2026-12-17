@@ -337,7 +337,8 @@ test("a legacy default-inbox upload resumes with the intact chunks when the clie
 
 test("host and client boundaries, single use QR code, approval and revocation", async () => {
   await fixture({ NEARSHARE_DEV_ALLOW_SELF_PAIR: "1", NODE_ENV: "test" }, async ({ base, admin, request, state }) => {
-    assert.equal((await request("/")).headers.get("location"), "/host");
+    assert.equal((await request("/host")).headers.get("location"), "/");
+    assert.equal((await request("/host.html")).headers.get("location"), "/");
     assert.equal((await request("/api/history")).status, 401);
     assert.equal((await request("/api/admin/state")).status, 403);
     assert.equal((await request("/api/qr")).status, 403);
@@ -360,6 +361,7 @@ test("host and client boundaries, single use QR code, approval and revocation", 
     if (address) {
       const lan = `http://${address.address}:${new URL(base).port}`;
       assert.equal((await request("/", { origin: lan })).headers.get("location"), "/join");
+      assert.equal((await request("/index.html", { origin: lan })).headers.get("location"), "/join");
       assert.equal((await request("/host", { origin: lan })).headers.get("location"), "/join");
       assert.equal((await request("/api/admin/state", { origin: lan, token: admin })).status, 403);
     }

@@ -2,12 +2,11 @@ import { app, BrowserWindow, Tray, Menu, dialog, nativeImage, utilityProcess, ip
 import updater from "electron-updater";
 import { mkdir, open, readFile, readdir, writeFile, rename, rm, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, join, resolve, extname, sep } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { createServer } from "node:http";
-import { createReadStream } from "node:fs";
+import { openLocalWeb } from "./local-web.mjs";
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 import { discoverHosts } from "./discovery.mjs";
@@ -20,7 +19,10 @@ const bundle = app.isPackaged ? join(process.resourcesPath, "ui") : join(root, "
 const icon = app.isPackaged ? join(process.resourcesPath, "icon.png") : join(root, "packages/ui/public/icon-192.png");
 const settings = join(app.getPath("userData"), "settings.json");
 let host;
-let joinServer;
+let localWeb;
+let engine;
+let clientStorage;
+let roleChange = Promise.resolve();
 let window;
 let tray;
 let quitting = false;
@@ -40,173 +42,190 @@ async function start() {
   } catch (error) {
     if (error.code !== "ENOENT") throw error;
   }
-  if (!process.argv.includes("--host")) {
-    await startClient(config);
-    return;
-  }
+  localWeb = await openLocalWeb(bundle, () => engine?.port);
+  const origin = `http://127.0.0.1:${localWeb.address().port}`;
+  await openDesktop(config, origin);
+  if (process.argv.includes("--host")) await changeRole(() => startHosting(config, origin));
+  if (!process.argv.includes("--hidden")) window.show();
+}
+
+function changeRole(action) {
+  const pending = roleChange.catch(() => {}).then(action);
+  roleChange = pending;
+  return pending;
+}
+
+function roleInfo(config) {
+  return { hosting: Boolean(engine), lastRole: config.mode, identity: engine?.identity };
+}
+
+function announceRole(config) {
+  if (window && !window.isDestroyed()) window.webContents.send("nearshare:role-changed", roleInfo(config));
+}
+
+function setRoleStorage(origin, options) {
+  ipcMain.removeHandler("nearshare:storage");
+  ipcMain.removeHandler("nearshare:inbox");
+  const storage = registerStorage({
+    origin, requireLocalWindow, getWindow: () => window,
+    defaultFolder: join(app.getPath("downloads"), "NearShare"), ...options,
+  });
+  if (!options?.adminToken) clientStorage = storage;
+  registerInbox({ origin, requireLocalWindow, storage, adminToken: options?.adminToken, hostOrigin: options?.hostOrigin });
+  return storage;
+}
+
+async function startHosting(config, origin) {
+  if (engine) return roleInfo(config);
   const defaultFolder = app.isPackaged ? join(app.getPath("documents"), "NearShare", "shared-inbox") : join(root, "shared-inbox");
   const inbox = resolve(process.env.NEARSHARE_INBOX || config.inbox || defaultFolder);
-  host = utilityProcess.fork(fileURLToPath(import.meta.resolve("@nearshare/host")), [], {
-    env: { ...process.env, ...(app.isPackaged ? { NODE_ENV: "production" } : {}), PORT: process.env.NEARSHARE_PORT || process.env.PORT || "", NEARSHARE_UI_DIR: bundle, NEARSHARE_INBOX: inbox },
+  const child = utilityProcess.fork(fileURLToPath(import.meta.resolve("@nearshare/host")), [], {
+    env: { ...process.env, ...(app.isPackaged ? { NODE_ENV: "production" } : {}),
+      PORT: process.env.NEARSHARE_PORT || process.env.PORT || "", NEARSHARE_UI_DIR: bundle, NEARSHARE_INBOX: inbox },
     serviceName: "NearShare host",
   });
-
-  const { port, adminToken } = await new Promise((resolve, reject) => {
-    const deadline = setTimeout(() => reject(new Error("Host startup timed out.")), 20_000);
-    host.once("message", (message) => {
-      clearTimeout(deadline);
-      if (message?.type === "nearshare-ready" && Number.isInteger(message.port)) resolve(message);
-      else reject(new Error("Host failed to start."));
-    });
-    host.once("exit", (code) => {
-      clearTimeout(deadline);
-      reject(new Error(`Host exited (${code}). Check the host startup logs.`));
-      if (window && !quitting) {
-        dialog.showErrorBox("NearShare host stopped", "Restart NearShare to reconnect.");
-      }
-    });
-  });
-  const origin = new URL(`http://127.0.0.1:${port}`).origin;
-  registerHistory(origin);
-  const previousInboxes = Array.isArray(config.previousInboxes) ? config.previousInboxes.filter((item) => typeof item === "string") : [];
-  const storage = registerStorage({
-    origin, requireLocalWindow, getWindow: () => window, defaultFolder, activeHostFolder: inbox,
-    configuredHostFolder: () => resolve(process.env.NEARSHARE_INBOX || config.inbox || defaultFolder),
-    hostLocked: Boolean(process.env.NEARSHARE_INBOX),
-    saveHostFolder: async (folder) => {
-      const temporary = settings + "." + randomUUID() + ".tmp";
-      try {
-        const previous = [...new Set([...previousInboxes, inbox])];
-        await writeFile(temporary, JSON.stringify({ ...config, inbox: folder, previousInboxes: previous }), { flag: "wx", flush: true });
-        await rename(temporary, settings);
-        config.previousInboxes = previous;
-      } finally { await rm(temporary, { force: true }); }
-      config.inbox = folder;
-    },
-    hostBusy: async () => {
-      const response = await fetch(origin + "/api/admin/state", {
-        headers: { Authorization: `Bearer ${adminToken}` }, signal: AbortSignal.timeout(5000),
+  host = child;
+  try {
+    const { port, adminToken, instance } = await new Promise((resolve, reject) => {
+      const deadline = setTimeout(() => reject(new Error("Host startup timed out.")), 20_000);
+      child.once("message", (message) => {
+        clearTimeout(deadline);
+        if (message?.type === "nearshare-ready" && Number.isInteger(message.port) && message.adminToken && message.instance) resolve(message);
+        else reject(new Error("Host failed to start."));
       });
-      if (!response.ok) throw Error("Could not check for incoming transfers.");
-      const state = await response.json();
-      return state.storageBusy || state.transfers.some(({ updatedAt }) => Date.now() - Date.parse(updatedAt) < 45_000);
-    },
-    restartHost: () => switchRole(config, "host"),
-  });
-  registerInbox({origin,requireLocalWindow,storage,adminToken});
-  ipcMain.handle("nearshare:role-info", (event) => {
-    requireLocalWindow(event, origin);
-    return { hosting: true, lastRole: "host" };
-  });
-  ipcMain.handle("nearshare:stop-host", (event) => {
-    requireLocalWindow(event, origin);
-    return switchRole(config, "choose");
-  });
-  ipcMain.handle("nearshare:reveal-inbox", async (event, uploadId, relativePath) => {
-    requireLocalWindow(event, origin);
-    if (typeof uploadId !== "string" || typeof relativePath !== "string") throw new Error("Invalid inbox file.");
-    if (await revealLocatedFile(uploadId, relativePath)) return;
-    const response = await fetch(origin + "/api/history", {
-      headers: { Authorization: `Bearer ${adminToken}` }, redirect: "error", signal: AbortSignal.timeout(5000),
+      child.once("exit", (code) => {
+        clearTimeout(deadline);
+        reject(new Error(`Host exited (${code}). Check the host startup logs.`));
+        if (engine?.child === child && !quitting) {
+          engine = undefined;
+          setRoleStorage(origin);
+          updateTray(config, origin);
+          announceRole(config);
+          dialog.showErrorBox("NearShare hosting stopped", "Start hosting again from Devices.");
+        }
+      });
     });
-    if (response.ok) {
-      const { uploads } = await response.json();
-      const upload = uploads.find((item) => item.uploadId === uploadId);
-      if (upload?.files.some((file) => file.relativePath === relativePath) &&
-          await revealUnder(inbox, upload.folder, relativePath)) return;
-    }
-    for (const directory of previousInboxes.filter((value) => value !== inbox)) {
-      const folders = await readdir(directory, { withFileTypes: true }).catch(() => []);
-      for (const folder of folders.filter((entry) => entry.isDirectory())) {
-        const metadata = await readFile(join(directory, folder.name, ".session.json"), "utf8")
-          .then(JSON.parse).catch(() => null);
-        if (metadata?.uploadId === uploadId && metadata.status === "completed" &&
-            metadata.files?.some((file) => file.relativePath === relativePath) &&
-            await revealUnder(directory, folder.name, relativePath)) return;
-      }
-    }
-    throw Error("The saved file is missing. Reconnect the drive or use Locate file.");
-  });
-  registerLocateFile(origin);
+    const hostOrigin = `http://127.0.0.1:${port}`;
+    const previousInboxes = Array.isArray(config.previousInboxes) ? config.previousInboxes.filter((item) => typeof item === "string") : [];
+    const storage = setRoleStorage(origin, {
+      defaultFolder, activeHostFolder: inbox, adminToken, hostOrigin,
+      configuredHostFolder: () => resolve(process.env.NEARSHARE_INBOX || config.inbox || defaultFolder),
+      hostLocked: Boolean(process.env.NEARSHARE_INBOX),
+      saveHostFolder: async (folder) => {
+        const temporary = settings + "." + randomUUID() + ".tmp";
+        try {
+          const previous = [...new Set([...(Array.isArray(config.previousInboxes) ? config.previousInboxes : []), inbox])];
+          await writeFile(temporary, JSON.stringify({ ...config, inbox: folder, previousInboxes: previous }), { flag: "wx", flush: true });
+          await rename(temporary, settings);
+          config.previousInboxes = previous;
+        } finally { await rm(temporary, { force: true }); }
+        config.inbox = folder;
+      },
+      hostBusy: async () => {
+        const response = await fetch(hostOrigin + "/api/admin/state", {
+          headers: { Authorization: `Bearer ${adminToken}` }, signal: AbortSignal.timeout(5000),
+        });
+        if (!response.ok) throw Error("Could not check for incoming transfers.");
+        const state = await response.json();
+        return state.storageBusy || state.transfers.some(({ updatedAt }) => Date.now() - Date.parse(updatedAt) < 45_000);
+      },
+      restartHost: () => changeRole(async () => {
+        await stopHosting(config, origin, false);
+        try { await startHosting(config, origin); }
+        catch (error) { announceRole(config); throw error; }
+      }),
+    });
+    engine = { child, port, hostOrigin, identity: { token: adminToken, id: instance }, inbox, previousInboxes, storage };
+    config.mode = "host";
+    updateTray(config, origin);
+    announceRole(config);
+    return roleInfo(config);
+  } catch (error) {
+    child.kill();
+    if (host === child) host = undefined;
+    throw error;
+  }
+}
 
-  window = new BrowserWindow({ ...windowsChrome, width: 1280, height: 820, icon, show: false,
-    webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, backgroundThrottling: false,
-      preload: fileURLToPath(new URL("./preload.cjs", import.meta.url)) },
-  });
-  window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-  window.webContents.on("will-navigate", (event, url) => {
-    if (new URL(url).origin !== origin) event.preventDefault();
-  });
-  window.on("close", (event) => {
-    if (quitting) return;
-    event.preventDefault();
-    window.hide();
-  });
-  await window.loadURL(`${origin}/host#admin=${encodeURIComponent(adminToken)}`);
-  if (!process.argv.includes("--hidden")) window.show();
+async function stopHosting(config, origin, notify = true) {
+  const running = engine;
+  if (!running) return roleInfo(config);
+  engine = undefined;
+  const closed = once(running.child, "exit");
+  running.child.kill();
+  await Promise.race([closed, delay(5000)]);
+  if (host === running.child) host = undefined;
+  setRoleStorage(origin);
+  updateTray(config, origin);
+  if (notify) announceRole(config);
+  return roleInfo(config);
+}
 
-  const show = () => { window.show(); window.focus(); };
-  tray = new Tray(nativeImage.createFromPath(icon).resize({ width: 20, height: 20 }));
-  tray.setToolTip("NearShare");
-  tray.on("double-click", show);
-
-  if (process.platform === "win32") ipcMain.handle("nearshare:firewall", event => {
-    requireLocalWindow(event, origin);
-    return offerFirewallFix(window, origin, adminToken, port);
-  });
+function updateTray(config, origin) {
+  if (!tray) return;
+  const running = engine;
   const linux = process.platform === "linux";
   const autostart = join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "autostart/nearshare.desktop");
-  const login = () => linux ? Boolean(config.login) : app.getLoginItemSettings().openAtLogin;
   tray.setContextMenu(Menu.buildFromTemplate([
-    { label: "Open NearShare", click: show },
-    { label: "Stop hosting…", click: async () => {
+    { label: "Open NearShare", click: () => { window.show(); window.focus(); } },
+    { label: "Stop hosting…", visible: Boolean(running), click: async () => {
       const { response } = await dialog.showMessageBox(window, { type: "question",
         message: "Stop hosting and disconnect all devices?", buttons: ["Keep hosting", "Stop hosting"], cancelId: 0 });
-      if (response === 1) await switchRole(config, "choose");
+      if (response === 1) await changeRole(() => stopHosting(config, origin));
     } },
-    { label: "Fix LAN connection…", visible: process.platform === "win32", click: () => offerFirewallFix(window, origin, adminToken, port) },
-    { label: "Choose inbox folder…", enabled: !process.env.NEARSHARE_INBOX, click: async () => {
+    { label: "Fix LAN connection…", visible: Boolean(running) && process.platform === "win32",
+      click: () => offerFirewallFix(window, running.hostOrigin, running.identity.token, running.port) },
+    { label: "Choose inbox folder…", visible: Boolean(running), enabled: !process.env.NEARSHARE_INBOX, click: async () => {
       try {
-        const info = await storage.choose();
+        const info = await running.storage.choose();
         if (info.nextPath !== info.path) await dialog.showMessageBox(window, {
-          message: "The new inbox will be used after NearShare restarts.",
+          message: "The new inbox will be used after hosting restarts.",
           detail: "Existing files and unfinished transfers stay in their original inbox.",
         });
       } catch (error) { dialog.showErrorBox("NearShare storage", error.message); }
     }},
-    { label: "Start on login", type: "checkbox", visible: app.isPackaged, checked: login(), click: async (item) => {
-      if (!linux) {
-        app.setLoginItemSettings({ openAtLogin: item.checked, args: ["--host", "--hidden"] });
-        return;
-      }
-      if (item.checked) {
-        await mkdir(dirname(autostart), { recursive: true });
-        const executable = process.env.APPIMAGE || process.execPath;
-        const quoted = executable.replace(/[\\`"$]/g, "\\$&").replaceAll("%", "%%");
-        await writeFile(autostart, `[Desktop Entry]\nType=Application\nName=NearShare\nExec="${quoted}" --host --hidden\n`);
-      } else {
-        await rm(autostart, { force: true });
-      }
-      config.login = item.checked;
-      await writeFile(settings, JSON.stringify(config));
-    }},
+    { label: "Start on login", type: "checkbox", visible: app.isPackaged,
+      checked: linux ? Boolean(config.login) : app.getLoginItemSettings().openAtLogin,
+      click: async (item) => {
+        if (!linux) {
+          app.setLoginItemSettings({ openAtLogin: item.checked, args: ["--host", "--hidden"] });
+          return;
+        }
+        if (item.checked) {
+          await mkdir(dirname(autostart), { recursive: true });
+          const executable = process.env.APPIMAGE || process.execPath;
+          const quoted = executable.replace(/[\\`"$]/g, "\\$&").replaceAll("%", "%%");
+          await writeFile(autostart, `[Desktop Entry]\nType=Application\nName=NearShare\nExec="${quoted}" --host --hidden\n`);
+        } else {
+          await rm(autostart, { force: true });
+        }
+        config.login = item.checked;
+        await writeFile(settings, JSON.stringify(config));
+      } },
     { label: "Quit", click: () => app.quit() },
   ]));
-
-  if (app.isPackaged && process.env.NEARSHARE_UPDATE_URL) {
-    const feed = new URL(process.env.NEARSHARE_UPDATE_URL);
-    if (feed.protocol !== "https:") throw new Error("The update feed requires HTTPS.");
-    updater.autoUpdater.setFeedURL({ provider: "generic", url: feed.href });
-    updater.autoUpdater.checkForUpdatesAndNotify().catch(console.error);
-  }
 }
 
-async function switchRole(config, mode) {
-  await writeFile(settings, JSON.stringify({ ...config, mode: mode === "choose" ? "host" : mode }));
-  const args = process.argv.slice(app.isPackaged ? 1 : 2).filter((arg) => !["--host", "--join", "--hidden"].includes(arg));
-  if (mode === "host") args.push("--host");
-  app.relaunch({ args });
-  app.quit();
+async function revealHostFile({ hostOrigin, identity, inbox, previousInboxes }, uploadId, relativePath) {
+  const response = await fetch(hostOrigin + "/api/history", {
+    headers: { Authorization: `Bearer ${identity.token}` }, redirect: "error", signal: AbortSignal.timeout(5000),
+  });
+  if (response.ok) {
+    const { uploads } = await response.json();
+    const upload = uploads.find((item) => item.uploadId === uploadId);
+    if (upload?.files.some((file) => file.relativePath === relativePath) &&
+        await revealUnder(inbox, upload.folder, relativePath)) return true;
+  }
+  for (const directory of previousInboxes.filter((value) => value !== inbox)) {
+    const folders = await readdir(directory, { withFileTypes: true }).catch(() => []);
+    for (const folder of folders.filter((entry) => entry.isDirectory())) {
+      const metadata = await readFile(join(directory, folder.name, ".session.json"), "utf8").then(JSON.parse).catch(() => null);
+      if (metadata?.uploadId === uploadId && metadata.status === "completed" &&
+          metadata.files?.some((file) => file.relativePath === relativePath) &&
+          await revealUnder(directory, folder.name, relativePath)) return true;
+    }
+  }
+  return false;
 }
 
 function requireLocalWindow(event, origin) {
@@ -324,50 +343,44 @@ function registerHistory(origin) {
   });
 }
 
-async function startClient(config) {
-  const types = { ".html": "text/html", ".js": "application/javascript", ".css": "text/css", ".png": "image/png", ".svg": "image/svg", ".woff2": "font/woff2", ".ico": "image/x-icon", ".txt": "text/plain" };
-  const webRoot = resolve(bundle);
-  joinServer = createServer((request, reply) => {
-    try {
-      const pathname = decodeURIComponent(new URL(request.url, "http://localhost").pathname);
-      if (/^\/host(?:[/.]|$)/.test(pathname) || pathname.startsWith("/api/")) {
-        reply.writeHead(404).end();
-        return;
-      }
-      const file = resolve(webRoot, "." + (pathname === "/" || pathname === "/join" ? "/join.html" : pathname));
-      if (!file.startsWith(webRoot + sep)) { reply.writeHead(404).end(); return; }
-      const stream = createReadStream(file);
-      stream.once("error", () => { if (!reply.headersSent) reply.writeHead(404).end(); else reply.destroy(); });
-      stream.once("open", () => {
-        reply.setHeader("Content-Type", types[extname(file)] || "application/octet-stream");
-        stream.pipe(reply);
-      });
-    } catch { reply.writeHead(400).end(); }
-  });
-  joinServer.listen(0, "127.0.0.1");
-  await once(joinServer, "listening");
-  const origin = `http://127.0.0.1:${joinServer.address().port}`;
+async function openDesktop(config, origin) {
   registerHistory(origin);
-  const storage = registerStorage({
-    origin, requireLocalWindow, getWindow: () => window,
-    defaultFolder: join(app.getPath("downloads"), "NearShare"),
-  });
-  registerInbox({origin,requireLocalWindow,storage});
+  setRoleStorage(origin);
   registerLocateFile(origin);
   ipcMain.handle("nearshare:reveal-inbox", async (event, id, name) => {
     requireLocalWindow(event, origin);
     if (await revealLocatedFile(id, name)) return;
-    if (!await revealUnder(await storage.folderFor(id), id, name)) throw Error("The saved file is missing. Reconnect the drive or use Locate file.");
+    const found = engine ? await revealHostFile(engine, id, name)
+      : await revealUnder(await clientStorage.folderFor(id), id, name);
+    if (!found) throw Error("The saved file is missing. Reconnect the drive or use Locate file.");
+  });
+  if (process.platform === "win32") ipcMain.handle("nearshare:firewall", (event) => {
+    requireLocalWindow(event, origin);
+    if (!engine) return false;
+    return offerFirewallFix(window, engine.hostOrigin, engine.identity.token, engine.port);
+  });
+  ipcMain.handle("nearshare:share-invite", (event, link) => {
+    requireLocalWindow(event, origin);
+    const url = URL.parse(link);
+    if (!engine || !url || url.protocol !== "http:" || url.pathname !== "/join" ||
+        Number(url.port) !== engine.port || !/^\d{6}$/.test(new URLSearchParams(url.hash.slice(1)).get("code") ?? "")) {
+      throw Error("Invalid invitation.");
+    }
+    return shell.openExternal("mailto:?subject=Join%20NearShare&body=" + encodeURIComponent(url.href));
   });
   const vault = join(app.getPath("userData"), "client-session.bin");
   const trusted = (event) => event.sender === window?.webContents && new URL(event.senderFrame.url).origin === origin;
   ipcMain.handle("nearshare:role-info", (event) => {
     requireLocalWindow(event, origin);
-    return { hosting: false, lastRole: config.mode };
+    return roleInfo(config);
   });
   ipcMain.handle("nearshare:start-host", async (event) => {
     requireLocalWindow(event, origin);
-    await switchRole(config, "host");
+    return changeRole(() => startHosting(config, origin));
+  });
+  ipcMain.handle("nearshare:stop-host", (event) => {
+    requireLocalWindow(event, origin);
+    return changeRole(() => stopHosting(config, origin));
   });
   ipcMain.handle("nearshare:remember-join", async (event) => {
     requireLocalWindow(event, origin);
@@ -476,8 +489,10 @@ async function startClient(config) {
   ipcMain.handle("nearshare:private-download-finish", async (event, id, complete) => {
     if (trusted(event)) await finishPrivateDownload(id, complete === true);
   });
-  window = new BrowserWindow({ ...windowsChrome, width: 1140, height: 760, icon, show: !process.argv.includes("--hidden"),
-    webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, backgroundThrottling: false, preload: fileURLToPath(new URL("./preload.cjs", import.meta.url)) },
+  window = new BrowserWindow({ ...windowsChrome, width: 1140, height: 760, icon, show: false,
+    webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, backgroundThrottling: false,
+      offscreen: !app.isPackaged && process.env.NEARSHARE_OFFSCREEN_CAPTURE === "1",
+      preload: fileURLToPath(new URL("./preload.cjs", import.meta.url)) },
   });
   const clientWindow = window;
   const session = clientWindow.webContents.session;
@@ -503,17 +518,23 @@ async function startClient(config) {
   window.webContents.on("will-navigate", (event, url) => {
     if (new URL(url).origin !== origin) event.preventDefault();
   });
+  window.on("close", (event) => {
+    if (!quitting && engine) { event.preventDefault(); window.hide(); }
+  });
   window.on("closed", () => {
     void Promise.allSettled([...privateDownloads.keys()].map((id) => finishPrivateDownload(id, false))).finally(() => app.quit());
   });
-  await window.loadURL(`${origin}/join`);
+  await window.loadURL(`${origin}/`);
   tray = new Tray(nativeImage.createFromPath(icon).resize({ width: 20, height: 20 }));
-  tray.setToolTip("NearShare client");
+  tray.setToolTip("NearShare");
   tray.on("double-click", () => { window.show(); window.focus(); });
-  tray.setContextMenu(Menu.buildFromTemplate([
-    { label: "Open NearShare", click: () => { window.show(); window.focus(); } },
-    { label: "Quit", click: () => app.quit() },
-  ]));
+  updateTray(config, origin);
+  if (app.isPackaged && process.env.NEARSHARE_UPDATE_URL) {
+    const feed = new URL(process.env.NEARSHARE_UPDATE_URL);
+    if (feed.protocol !== "https:") throw new Error("The update feed requires HTTPS.");
+    updater.autoUpdater.setFeedURL({ provider: "generic", url: feed.href });
+    updater.autoUpdater.checkForUpdatesAndNotify().catch(console.error);
+  }
 }
 
 async function offerFirewallFix(window, origin, adminToken, port) {
@@ -556,7 +577,7 @@ if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on("second-instance", () => { window?.show(); window?.focus(); });
   app.on("activate", () => window?.show());
-  app.on("before-quit", () => { quitting = true; host?.kill(); joinServer?.close(); historyDatabase?.close(); historyDatabase = undefined; });
+  app.on("before-quit", () => { quitting = true; host?.kill(); localWeb?.close(); historyDatabase?.close(); historyDatabase = undefined; });
   app.whenReady().then(start).catch((error) => {
     dialog.showErrorBox("NearShare could not start", error.message);
     app.quit();

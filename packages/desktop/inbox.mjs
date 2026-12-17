@@ -92,7 +92,7 @@ async function publish(source, dest) {
   await unlink(source);
 }
 
-export function registerInbox({ origin, requireLocalWindow, storage, adminToken }) {
+export function registerInbox({ origin, requireLocalWindow, storage, adminToken, hostOrigin = origin }) {
   ipcMain.handle("nearshare:inbox", async (event, options) => {
     requireLocalWindow(event, origin);
     const { op, uploadId: id, relativePath: name, offset, bytes, sha256, next } = options;
@@ -147,7 +147,7 @@ export function registerInbox({ origin, requireLocalWindow, storage, adminToken 
     });
     let prefix = id;
     if (adminToken) {
-      const response = await fetch(origin + "/api/history", {
+      const response = await fetch(hostOrigin + "/api/history", {
         headers: { Authorization: "Bearer " + adminToken },
         redirect: "error",
       });

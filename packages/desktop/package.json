@@ -1,7 +1,7 @@
 {
   "name": "@nearshare/desktop",
   "productName": "NearShare",
-  "version": "0.4.1-preview.2",
+  "version": "0.4.1-preview.3",
   "description": "NearShare LAN file sharing host",
   "author": "NearShare",
   "private": true,
@@ -26,6 +26,7 @@
       "preload.cjs",
       "discovery.mjs",
       "history.mjs",
+      "local-web.mjs",
       "inbox.mjs",
       "storage.mjs"
     ],

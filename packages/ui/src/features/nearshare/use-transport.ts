@@ -36,7 +36,7 @@ export function hostFetch(token: string, path: string, init: RequestInit = {}) {
   return fetch(url, { ...init, headers, redirect: "error", cache: "no-store" });
 }
 
-export function useTransport(host?: HostIdentity) {
+export function useTransport(host?: HostIdentity, restoreClient = true) {
   const hostToken = host?.token;
   const hostId = host?.id;
   const socketRef = useRef<WebSocket | null>(null);
@@ -498,6 +498,7 @@ export function useTransport(host?: HostIdentity) {
         activate({ base: "", token: hostToken, id: hostId, name: "This device (Host)", expiresAt: Number.MAX_SAFE_INTEGER });
         return;
       }
+      if (!restoreClient) return;
       const session = await restoreClientSession();
       if (!active || !session) return;
       try {
@@ -524,7 +525,7 @@ export function useTransport(host?: HostIdentity) {
       cancelReconnect();
       socketRef.current?.close();
     };
-  }, [activate, cancelReconnect, hostId, hostToken]);
+  }, [activate, cancelReconnect, hostId, hostToken, restoreClient]);
 
   // Latency probe while live.
   useEffect(() => {

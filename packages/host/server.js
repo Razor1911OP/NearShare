@@ -177,8 +177,8 @@ fastify.decorateRequest("clientSession", null);
 fastify.decorateRequest("hostAdmin", false);
 fastify.addHook("onRequest", async (request, reply) => {
   const pathname = request.url.split("?")[0];
-  if (/^\/host(?:[/.]|$)/.test(pathname) && !fromLoopback(request)) {
-    return reply.redirect("/join");
+  if (/^\/host(?:\.html|\/)?$/.test(pathname)) {
+    return reply.redirect(fromLoopback(request) ? "/" : "/join");
   }
   if (!pathname.startsWith("/api/") || publicApi.has(pathname)) return;
   reply.header("Cache-Control", "no-store");
@@ -215,8 +215,10 @@ fastify.addHook("preHandler", async (request, reply) => {
   }
 });
 
-fastify.get("/", async (request, reply) => reply.redirect(fromLoopback(request) ? "/host" : "/join"));
-fastify.get("/host", async (_, reply) => reply.sendFile("host.html"));
+fastify.get("/", async (request, reply) =>
+  fromLoopback(request) ? reply.sendFile("index.html") : reply.redirect("/join"));
+fastify.get("/index.html", async (request, reply) =>
+  fromLoopback(request) ? reply.sendFile("index.html") : reply.redirect("/join"));
 fastify.get("/join", async (_, reply) => reply.sendFile("join.html"));
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -252,8 +254,8 @@ fastify.get("/api/qr", async () => {
   joinUrl.hash = new URLSearchParams({ code, name: serverDeviceName.slice(0,70), ...(protectedInvite ? { private: "1" } : {}) }).toString();
   const qr = await QRCode.toDataURL(joinUrl.href, {
     width: 256,
-    margin: 2,
-    color: { dark: "#f8fafc", light: "#060912" },
+    margin: 4,
+    color: { dark: "#101820", light: "#ffffff" },
   });
   return { qr, url: joinUrl.href };
 });
@@ -388,7 +390,9 @@ fastify.post("/api/client/forget", async (request, reply) => {
 fastify.get("/api/admin/state", async () => ({
   ...pairing.state(),
   devices: pairing.state().devices.map(({ id, name }) => ({ id, name, online: sockets.has(id) })),
-  instance: serverDeviceId, inbox: INBOX_DIR, lanUrl: getPrimaryLanUrl(),
+  instance: serverDeviceId, inbox: INBOX_DIR, lanUrl: getPrimaryLanUrl(), port: PORT,
+  networkName: getInterfaceReport().find(({ address }) => address === URL.parse(getPrimaryLanUrl())?.hostname)?.name,
+  direct: sockets.get(serverDeviceId)?.direct === true,
   storageBusy: finalizing.size > 0,
   portFallback: PREFERRED_PORT > 0 && PORT !== PREFERRED_PORT ? { preferred: PREFERRED_PORT, bound: PORT } : null,
   addresses: getLocalUrls(),
@@ -2007,9 +2011,9 @@ try {
       PORT += 1;
     }
   }
-  process.parentPort?.postMessage({ type: "nearshare-ready", port: PORT, adminToken: pairing.adminToken });
+  process.parentPort?.postMessage({ type: "nearshare-ready", port: PORT, adminToken: pairing.adminToken, instance: serverDeviceId });
   if (!process.parentPort) {
-    const dashboard = `http://localhost:${PORT}/host#admin=${pairing.adminToken}`;
+    const dashboard = `http://localhost:${PORT}/#admin=${pairing.adminToken}`;
     if (process.env.NEARSHARE_ADMIN_LINK_FILE) {
       await fs.promises.writeFile(process.env.NEARSHARE_ADMIN_LINK_FILE, dashboard, { mode: 0o600, flag: "wx" });
     } else if (process.stdout.isTTY) {

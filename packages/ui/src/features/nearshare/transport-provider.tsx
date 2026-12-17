@@ -17,8 +17,8 @@ interface TransportContextValue {
 
 const TransportContext = createContext<TransportContextValue | null>(null);
 
-export function TransportProvider({ children, host }: { children: ReactNode; host?: HostIdentity }) {
-  const { connect, disconnect } = useTransport(host);
+export function TransportProvider({ children, host, restoreClient }: { children: ReactNode; host?: HostIdentity; restoreClient?: boolean }) {
+  const { connect, disconnect } = useTransport(host, restoreClient);
   const [connectOpen, setConnectOpen] = useState(false);
   const [incomingInvitation,setIncomingInvitation]=useState<Invitation>();
   useEffect(()=>{

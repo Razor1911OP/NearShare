@@ -3,7 +3,7 @@ import type { DiscoveredHost } from "../shell/platform";
 import { Capacitor } from "@capacitor/core";
 import { androidIntent, parseInvitation, type Invitation } from "./invitation";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Link2, Loader2, X, Server, Radar } from "lucide-react";
+import { Link2, Loader2, X, Server } from "lucide-react";
 import { Action } from "@/components/ns/action";
 import { AppearanceButton } from "@/features/shell/appearance";
 import { useNearShare } from "../nearshare/store";
@@ -16,8 +16,9 @@ import { QrCamera } from "./qr-camera";
 
 const CODE_LENGTH = 6;
 
-export function ConnectSheet() {
+export function ConnectSheet({ inline = false, onBusy }: { inline?: boolean; onBusy?: (busy: boolean) => void } = {}) {
   const { connectOpen, closeConnect, connect, incomingInvitation } = useTransportContext();
+  const active = inline || connectOpen;
   const status = useNearShare((s) => s.status);
   const error = useNearShare((s) => s.error);
   const [digits, setDigits] = useState<string[]>(Array(CODE_LENGTH).fill(""));
@@ -82,7 +83,7 @@ export function ConnectSheet() {
 
   useEffect(() => {
     const panel = dialog.current;
-    if (!connectOpen) { panel?.close(); return; }
+    if (!active) { panel?.close(); return; }
     if (panel && !panel.open) panel.showModal();
     const applyInvitation = (isOpening: boolean) => {
       const params = new URLSearchParams(window.location.hash.slice(1));
@@ -115,7 +116,7 @@ export function ConnectSheet() {
         }
         return;
       }
-      requestAnimationFrame(() => cells.current[0]?.focus());
+      if (!inline) requestAnimationFrame(() => cells.current[0]?.focus());
     };
     const onHashChange = () => applyInvitation(false);
     applyInvitation(true);
@@ -124,31 +125,36 @@ export function ConnectSheet() {
       scanAttempt.current++;
       window.removeEventListener("hashchange", onHashChange);
     };
-  }, [connectOpen, incomingInvitation, prefill]);
+  }, [active, inline, incomingInvitation, prefill]);
 
   useEffect(() => {
-    if (!connectOpen || !hasNativeDiscovery()) return;
-    let active = true;
+    if (!active || !hasNativeDiscovery()) return;
+    let discoveringHere = true;
     setDiscovering(true);
     setNearby(null);
     void discoverHosts().then(
-      (hosts) => { if (active) setNearby(hosts); },
-      () => { if (active) setNearby([]); },
-    ).finally(() => { if (active) setDiscovering(false); });
-    return () => { active = false; };
-  }, [connectOpen]);
+      (hosts) => { if (discoveringHere) setNearby(hosts); },
+      () => { if (discoveringHere) setNearby([]); },
+    ).finally(() => { if (discoveringHere) setDiscovering(false); });
+    return () => { discoveringHere = false; };
+  }, [active]);
+
+  useEffect(() => {
+    onBusy?.(busy);
+    return () => onBusy?.(false);
+  }, [busy, onBusy]);
 
   const code = digits.join("");
   useEffect(() => {
-    if (!connectOpen) return;
+    if (!active) return;
     const onBack = (event: Event) => {
-      if (!event.defaultPrevented && Array.from(document.querySelectorAll("dialog[open]")).at(-1) === dialog.current && busy) {
+      if (!event.defaultPrevented && (inline || Array.from(document.querySelectorAll("dialog[open]")).at(-1) === dialog.current) && busy) {
         event.preventDefault();
       }
     };
     window.addEventListener("nearshare:back", onBack, true);
     return () => window.removeEventListener("nearshare:back", onBack, true);
-  }, [busy, closeConnect, connectOpen]);
+  }, [active, busy, inline]);
 
   const setDigit = (index: number, value: string) => {
     setInvitationError("");
@@ -173,33 +179,29 @@ export function ConnectSheet() {
     setBusy(true);
     const ok = await connect({ code, server, name, privateMode });
     setBusy(false);
-    if (ok) closeConnect();
+    if (ok) {
+      void window.nearShareDesktop?.rememberJoin().catch(() => {});
+      closeConnect();
+    }
   };
 
-  return (
-    <dialog ref={dialog} role="dialog" aria-label="Connect to a NearShare host"
-      className="pairing-dialog surface-panel px-3 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:p-6"
-      onClose={(event) => { if (event.target === event.currentTarget) closeConnect(); }}
-      onCancel={(event) => { if (event.target === event.currentTarget && busy) event.preventDefault(); }}>
-            <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-border-strong sm:hidden" />
+  const form = <>
+            {!inline && <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-border-strong sm:hidden" />}
 
-            <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-3">
-              <span className="grid h-10 w-10 place-items-center rounded-2xl bg-primary text-primary-foreground">
-                <Radar className="h-5 w-5" strokeWidth={1.9} />
-              </span>
+            <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3">
               <div className="min-w-0">
-                <h3 className="text-lg font-semibold tracking-tight">Connect to host</h3>
+                <h2 className="text-lg font-semibold tracking-tight">{inline ? "Join" : "Connect to host"}</h2>
                 <p className="mt-0.5 text-xs text-muted-foreground">
-                  {invitation ? "Join "+(invitation.name||invitation.url.host)+"?" : "Enter the 6-digit code shown on your NearShare host"}
+                  {invitation ? "Join "+(invitation.name||invitation.url.host)+"?" : "Enter the six digits from your NearShare host."}
                 </p>
               </div>
-              <div className="flex items-center gap-2">
+              {!inline && <div className="flex items-center gap-2">
                 <AppearanceButton />
                 <button className="appearance-trigger" aria-label="Close pairing" disabled={busy} onClick={closeConnect}><X size={17} aria-hidden /></button>
-              </div>
+              </div>}
             </div>
 
-            <div className="mt-4 flex justify-between gap-1 sm:gap-2">
+            <div className="mt-3 flex justify-between gap-1 sm:gap-2">
               {digits.map((d, i) => (
                 <input
                   key={i}
@@ -223,12 +225,6 @@ export function ConnectSheet() {
                 />
               ))}
             </div>
-
-            <label className="mt-2 flex min-h-12 items-center gap-2 text-sm">
-              <input type="checkbox" checked={privateMode} disabled={privateInvitation}
-                onChange={(event) => setPrivateMode(event.target.checked)} />
-              Use Private pairing
-            </label>
 
             {error && status === "denied" && (
               <p className="mt-4 rounded-2xl bg-destructive/10 px-3 py-2 text-xs text-destructive">
@@ -269,10 +265,9 @@ export function ConnectSheet() {
                 event.target.value = "";
               }} />
             </div>
-            {connectOpen && cameraOpen && <QrCamera onRead={readLiveQr} onClose={() => setCameraOpen(false)} />}
+            {active && cameraOpen && <QrCamera onRead={readLiveQr} onClose={() => setCameraOpen(false)} />}
             {readingQr && <p role="status" className="mt-2 text-sm text-muted-foreground">Reading QR code…</p>}
             {invitationError && <p role="alert" className="mt-2 text-sm text-destructive">{invitationError}</p>}
-            {phone && <p className="mt-2 text-xs text-muted-foreground">Your camera or Google Lens can also open a NearShare invitation.</p>}
             {(discovering || nearby) && <section className="mt-4" aria-label="Nearby hosts">
               <h4 className="text-sm font-semibold">Nearby hosts</h4>
               {discovering && <p role="status" className="ns-discover mt-1 text-sm text-muted-foreground">Looking for hosts on this network…</p>}
@@ -282,9 +277,13 @@ export function ConnectSheet() {
                   variant={server === host.url ? "primary" : "quiet"} onClick={() => setServer(host.url)}>{host.name}</Action>
               </li>)}</ul>}
             </section>}
-            <details className="mt-2">
+            <details className="mt-1">
               <summary className="flex min-h-12 cursor-pointer items-center text-sm font-semibold">Advanced connection settings</summary>
               <div className="grid gap-2">
+                <label className="flex min-h-12 items-center gap-2 text-sm">
+                  <input type="checkbox" checked={privateMode} disabled={privateInvitation} onChange={(event) => setPrivateMode(event.target.checked)} />
+                  Use Private pairing
+                </label>
                 <Field label="Host address" icon={Server}>
                   <input value={server} onChange={(event) => { setServer(event.target.value);setInvitation(undefined);setOfferApp(false); }} placeholder={serverLabel()}
                     aria-label="Host address" className="min-w-0 bg-transparent text-base outline-none" />
@@ -294,10 +293,17 @@ export function ConnectSheet() {
                     className="min-w-0 bg-transparent text-base outline-none" />
                 </Field>
                 <ConnectionDiagnostics server={server} />
+                {phone && <p className="text-xs text-muted-foreground">Your camera or Google Lens can also open a NearShare invitation.</p>}
               </div>
             </details>
-    </dialog>
-  );
+  </>;
+  return inline ? <section className="surface-panel devices-choice" aria-label="Join" aria-busy={busy}>{form}</section>
+    : <dialog ref={dialog} role="dialog" aria-label="Connect to a NearShare host"
+        className="pairing-dialog surface-panel px-3 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:p-6"
+        onClose={(event) => { if (event.target === event.currentTarget) closeConnect(); }}
+        onCancel={(event) => { if (event.target === event.currentTarget && busy) event.preventDefault(); }}>
+        {form}
+      </dialog>;
 }
 
 function Field({

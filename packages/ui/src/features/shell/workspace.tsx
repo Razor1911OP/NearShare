@@ -5,7 +5,6 @@ import { createPortal } from "react-dom";
 import { SectionNavigation, sections, type Section as Screen } from "./section-navigation";
 import { toast } from "sonner";
 import { useShallow } from "zustand/react/shallow";
-import { Radio } from "lucide-react";
 import { Action } from "@/components/ns/action";
 import { Panel } from "@/components/ns/panel";
 import { DeviceCard } from "@/features/devices/device-card";
@@ -28,6 +27,15 @@ import { HistoryPanel } from "../history/history-panel";
 import type { HistoryEntry } from "../history/history";
 import { saveTransferFile } from "../transfers/save-file";
 import { StoragePanel } from "../transfers/storage-panel";
+import type { StagedFile } from "@nearshare/shared/upload";
+
+export type DevicesActions = {
+  showSend: () => void;
+  open: (id: string) => void;
+  move: (id: string, x: number, y: number) => void;
+  drop: (id: string, files?: StagedFile[]) => void;
+  dragging: boolean;
+};
 
 const screens = sections;
 
@@ -36,7 +44,11 @@ function fromLocation(): Screen {
   return screens.find(([key]) => location.hash === "#" + key)?.[0] ?? "devices";
 }
 
-export function Workspace({ hostHub, inbox, hostSessionAction }: { hostHub?: ReactNode; inbox?: ReactNode; hostSessionAction?: ReactNode }) {
+export function Workspace({ renderDevices, inbox, hostStorageBusy }: {
+  renderDevices?: (actions: DevicesActions) => ReactNode;
+  inbox?: ReactNode;
+  hostStorageBusy?: boolean;
+} = {}) {
   const { host, disconnect } = useTransportContext();
   const transferring = useNearShare((state) => state.transfers.some((item) => item.state === "active"));
   const { devices, dragging, remoteDrag, setActiveDevice, setDragging, bridge } = useNearShare(useShallow((state) => ({
@@ -46,8 +58,14 @@ export function Workspace({ hostHub, inbox, hostSessionAction }: { hostHub?: Rea
   const [screen, setScreen] = useState<Screen>("devices");
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   const [visited, setVisited] = useState<ReadonlySet<Screen>>(() => new Set(["devices"]));
-  useEffect(()=>{ if(window.nearShareDesktop?.windows) setSlot(document.getElementById("title-tabs")); }, []);
-  const [showHost, setShowHost] = useState(false);
+  useEffect(() => {
+    if (!window.nearShareDesktop?.windows) return;
+    const wide = matchMedia("(min-width: 768px)");
+    const placeTabs = () => setSlot(wide.matches ? document.getElementById("title-tabs") : null);
+    placeTabs();
+    wide.addEventListener("change", placeTabs);
+    return () => wide.removeEventListener("change", placeTabs);
+  }, []);
   const [threadId, setThreadId] = useState<string | null>(null);
   const [resend, setResend] = useState<HistoryEntry>();
   const dragSession = useRef<string | null>(null);
@@ -60,7 +78,11 @@ export function Workspace({ hostHub, inbox, hostSessionAction }: { hostHub?: Rea
   useEffect(() => setVisited(previous => previous.has(screen) ? previous : new Set([...previous,screen])), [screen]);
   const showSend = useCallback(() => navigate("send"), [navigate]);
   useEffect(() => {
-    const sync = () => setScreen(fromLocation());
+    const sync = () => {
+      const next = fromLocation();
+      if (location.hash && location.hash !== "#" + next) history.replaceState(null, "", "#devices");
+      setScreen(next);
+    };
     sync();
     window.addEventListener("popstate", sync);
     return () => window.removeEventListener("popstate", sync);
@@ -88,6 +110,15 @@ export function Workspace({ hostHub, inbox, hostSessionAction }: { hostHub?: Rea
   };
 
   const nav = <SectionNavigation current={screen} navigate={navigate} />;
+  const deviceActions: DevicesActions = {
+    showSend, open: setActiveDevice, dragging,
+    move: (targetId, x, y) => {
+      if (!dragSession.current || Date.now() - lastMove.current < 60) return;
+      lastMove.current = Date.now();
+      bridge?.send({ type: "cross-drag-move", sessionId: dragSession.current, targetId, x, y });
+    },
+    drop: (id, files) => { if (files?.length) void bridge?.upload(files, id); },
+  };
   return <div className="ambient-field app-workspace min-h-dvh px-3 sm:px-6"
     onDragEnter={(event) => {
       if (!event.dataTransfer.types.includes("Files")) return;
@@ -108,23 +139,13 @@ export function Workspace({ hostHub, inbox, hostSessionAction }: { hostHub?: Rea
       {slot ? createPortal(nav, slot) : nav}
       <ActiveTransfer />
       <main className="space-y-4 ns-panel-stack">
-        {hostHub && <div>
-          <Action variant="quiet" aria-expanded={showHost} aria-controls="workspace-host" onClick={() => setShowHost(!showHost)}>
-            <Radio size={16} aria-hidden /> Host Hub
-          </Action>
-          <div id="workspace-host" hidden={!showHost} className="mt-3">{hostHub}</div>
-        </div>}
         <div hidden={screen !== "devices"}>
-          <Panel title="Nearby devices" hint={dragging ? "Release over a device to send" : "Select a device to share with it."}>
+          {renderDevices ? renderDevices(deviceActions) : <Panel title="Nearby devices" hint={dragging ? "Release over a device to send" : "Select a device to share with it."}>
             {devices.length ? <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,18rem),1fr))] gap-3">
-              {devices.map((d) => <DeviceCard key={d.id} device={d} dragging={dragging} onOpen={() => setActiveDevice(d.id)}
-                onMove={(x, y) => {
-                  if (!dragSession.current || Date.now() - lastMove.current < 60) return;
-                  lastMove.current = Date.now();
-                  bridge?.send({ type: "cross-drag-move", sessionId: dragSession.current, targetId: d.id, x, y });
-                }} onDrop={(files) => { if (files?.length) void bridge?.upload(files, d.id); }} />)}
+              {devices.map((d) => <DeviceCard key={d.id} device={d} dragging={dragging} onOpen={() => deviceActions.open(d.id)}
+                onMove={(x, y) => deviceActions.move(d.id, x, y)} onDrop={(files) => deviceActions.drop(d.id, files)} />)}
             </div> : <p className="rounded-xl bg-surface-sunken p-4 text-sm text-muted-foreground">Waiting for devices to join.</p>}
-          </Panel>
+          </Panel>}
         </div>
         <div className="send-view" hidden={screen !== "send"}><SendScreen active={screen === "send"} onShare={showSend}
           resend={resend} onResendHandled={() => setResend(undefined)} /></div>
@@ -152,9 +173,9 @@ export function Workspace({ hostHub, inbox, hostSessionAction }: { hostHub?: Rea
         <div hidden={screen !== "notes"}><NotesPanel threadId={threadId} setThreadId={setThreadId} /></div>
         <div hidden={screen !== "settings"} className="space-y-4">
           <Panel title="Appearance" hint="Choose a style, palette, and theme." action={<AppearanceButton />} />
-          <StoragePanel visible={screen === "settings"} transferring={transferring} />
+          <StoragePanel visible={screen === "settings"} transferring={transferring || Boolean(hostStorageBusy)} />
           {nativeInbox() && <Panel title="NearShare Direct" hint={host?"Stream to the selected host inbox.":"Automatically save verified files from paired apps in your local NearShare inbox."}>
-            <label className="flex items-center gap-3 text-sm"><input type="checkbox" defaultChecked={canDirect()} onChange={event=>{
+            <label className="flex min-h-12 items-center gap-3 text-sm"><input type="checkbox" defaultChecked={canDirect()} onChange={event=>{
               void window.nearShareDesktop?.preferences({"ns-direct":event.target.checked?"on":"off"}).catch(()=>{});
               localStorage.setItem("ns-direct",event.target.checked?"on":"off");
               bridge?.send({type:"direct-ready",version:event.target.checked?1:0});
@@ -162,7 +183,7 @@ export function Workspace({ hostHub, inbox, hostSessionAction }: { hostHub?: Rea
           </Panel>}
           <ClipboardPanel />
           {!host && <ConnectionDiagnostics server={getServerBase()} />}
-          {host ? hostSessionAction && <Panel title="Session" action={hostSessionAction} /> :
+          {!host &&
             <Panel title="Session" action={<Action className="min-h-12" onClick={disconnect}>Leave session</Action>} />}
         </div>
       </main>

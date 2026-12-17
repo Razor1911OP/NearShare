@@ -20,7 +20,7 @@ Windows validates the selected folder, reports free space and common volume risk
 
 The Windows storage test uses disposable directories and a simulated folder-picker choice. It verifies drive-root rejection, insufficient-space rejection, change blocking during receive, preserved legacy files, and resuming in the original directory after changing the default. It also verifies Ask, Reset and listing the previous file. Physically mounted exFAT, FAT32 and network drives were unavailable. The installer uses its existing program-directory selection. Host inbox selection is in the app after installation.
 
-The packaged Windows executable opened the role chooser and Host Hub, reported version 0.4.1-preview.1, and retained SQLite history across process restarts in an isolated profile. The installer built successfully. Running the executable from the package does not exercise the NSIS installation or firewall prompt.
+The packaged Windows executable opened the Windows hosting and joining interfaces then available, reported version 0.4.1-preview.1, and retained SQLite history across process restarts in an isolated profile. The installer built successfully. Running the executable from the package does not exercise the NSIS installation or firewall prompt.
 
 The Android build adds a persisted Storage Access Framework folder choice. On a fresh Android 10+ install the default export is Downloads/NearShare. An upgrade keeps the existing app inbox. Verified Direct receives keep their app-inbox copy and save a SHA-256 checked copy through MediaStore or the chosen folder provider. The private staging path remains resumable. The Android 11 picker can restrict the volume root and the Downloads directory itself. [Android Storage Access Framework](https://developer.android.com/training/data-storage/shared/documents-files) · [Android 11 storage restrictions](https://developer.android.com/about/versions/11/privacy/storage)
 
@@ -32,11 +32,11 @@ The APK metadata reports version 0.4.1-preview.1, version code 10, minimum API 2
 
 | Item | Status |
 | --- | --- |
-| Android Host Hub, native host and revocable remembered devices | Pending. Android remains a client. The Kotlin host and cross-engine conformance work are separate from this local build. |
+| Android hosting and revocable remembered devices | Pending. Android remains a client. The Kotlin host and cross-engine conformance work are separate from this local build. |
 | Sliding pill, progress, keyboard and navigation | Compact styles tested in Chrome. Physical phone frame profile, gestures, rotation, TalkBack and display checks remain pending. |
 | App icon and themed launcher | Existing assets kept. Real launcher and monochrome treatment remain pending. |
 | QR and app links | Existing live camera decoder and confirmation kept. Google Code Scanner and external camera and browser fallback on a real phone remain pending. |
-| Firewall | Host Hub offers the consented fix when the preferred port is busy. Protocol tests check the actual fallback port. Elevated install, uninstall, Defender and Authenticode checks remain pending. |
+| Firewall | The Windows hosting controls offered the consented fix when the preferred port was busy. Protocol tests check the actual fallback port. Elevated install, uninstall, Defender and Authenticode checks remain pending. |
 | Large transfer resume and network throughput | Windows loopback Private Direct resumed across a host restart, restored history, and verified 2,147,483,665 bytes by SHA-256. Revocation interrupted the in-flight Private download. Real Wi-Fi throughput remains pending. No physical Android device was available. |
 | Storage hardware and signing | Pending. A physical SD card, Windows exFAT/network volumes, iOS device testing and production signing were unavailable. |
 

@@ -4,7 +4,7 @@ const clientOnly = process.env.NEARSHARE_UI_CLIENT_ONLY === "1";
 
 export default {
   output: "export",
-  pageExtensions: clientOnly ? ["tsx", "ts"] : ["host.tsx", "tsx", "ts"],
+  pageExtensions: clientOnly ? ["client.tsx", "tsx", "ts"] : ["host.tsx", "tsx", "ts"],
   ...(clientOnly ? { distDir: "dist/mobile" } : {}),
   images: { unoptimized: true },
   transpilePackages: ["@nearshare/shared"],

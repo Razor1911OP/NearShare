@@ -39,12 +39,14 @@ export function DeviceCard({
   onOpen,
   onMove,
   onDrop,
+  compact = false,
 }: {
   device: Device;
   dragging: boolean;
   onOpen: () => void;
   onMove: (x: number, y: number) => void;
   onDrop: (files?: StagedFile[]) => void;
+  compact?: boolean;
 }) {
   const Icon = icons[device.kind];
   const armed = dragging && device.status !== "offline";
@@ -68,14 +70,16 @@ export function DeviceCard({
       whileTap={{ scale: 0.985 }}
       transition={spring}
       className={cn(
-        "group relative w-full overflow-hidden rounded-3xl p-5 text-left",
+        "group relative w-full overflow-hidden rounded-3xl text-left",
+        compact ? "min-h-12 p-2" : "p-5",
         armed ? "surface-float ring-2 ring-primary/60" : "surface-panel",
       )}
     >
       <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3">
         <span
           className={cn(
-            "grid h-11 w-11 shrink-0 place-items-center rounded-2xl",
+            "grid shrink-0 place-items-center rounded-2xl",
+            compact ? "size-8" : "size-11",
             "bg-primary-soft text-accent-foreground",
           )}
         >
@@ -90,9 +94,10 @@ export function DeviceCard({
             {device.os} · {device.link}
           </span>
         </span>
-        <SignalBars value={device.signal} className="shrink-0" />
+        {!compact && <SignalBars value={device.signal} className="shrink-0" />}
       </div>
 
+      {!compact && <>
       <div className="mt-4 grid grid-cols-3 gap-2 rounded-2xl bg-surface-sunken px-3 py-2.5">
         <Stat
           icon={<Zap className="h-3 w-3" />}
@@ -106,7 +111,6 @@ export function DeviceCard({
           value={device.battery ? `${device.battery}%` : "—"}
         />
       </div>
-
       <div className="mt-3 flex flex-wrap gap-1.5">
         {device.capabilities.slice(0, 4).map((c) => (
           <Chip key={c}>{capLabel[c]}</Chip>
@@ -114,6 +118,7 @@ export function DeviceCard({
         {device.trusted && <Chip tone="positive">Trusted</Chip>}
         {device.status === "pairing" && <Chip tone="signal">Pairing…</Chip>}
       </div>
+      </>}
 
       {armed && (
         <motion.span

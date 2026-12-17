@@ -10,31 +10,33 @@ Share files, folders, clipboard text and notes between devices on your local net
 
 [Quick start](#quick-start) · [Platform support](#platform-support) · [How it works](#how-it-works) · [Transfer modes](#transfer-modes) · [Security](#security-and-privacy) · [Troubleshooting](#troubleshooting) · [Development](#development) · [Project status](#project-status)
 
-![NearShare Host Hub in Material 3 beside the Join screen and an active transfer in Liquid Glass](docs/images/nearshare-overview.webp)
+![NearShare Devices with an active host and a connected device in Material](docs/screenshots/devices-opening/connected-desktop-material-light.webp)
 
-[Host Hub](docs/images/host-material.webp) · [Join](docs/images/join-glass.webp) · [Active transfer](docs/images/transfer-glass.webp)
+[Devices screenshots](docs/screenshots/devices-opening.md) · [Active transfer](docs/images/transfer-glass.webp)
 
 ## Quick start
 
-1. Install and open NearShare on Windows. Choose **Host a session**. The Host Hub shows a pairing code, QR code and LAN address.
-2. Connect the other device to the same network. On Android, open NearShare and choose **Join a session**. You can also open the displayed LAN address in a phone browser.
+The following steps describe the current source and local preview. The download above is the published 0.4.0 release and uses the earlier Windows layout.
+
+1. Open NearShare on Windows. On **Devices**, select **Start hosting**. The pairing code, QR code, port and LAN address appear on the same page.
+2. Connect the other device to the same network. On Android, the opening page shows **Join**. You can also open the displayed LAN address in a phone browser.
 3. Scan the QR code or enter the six digits and confirm. Approve the device on Windows. The new client appears in **Devices**.
 4. Open **Send**, pick a file or folder, choose the recipient and send. The transfer card shows progress. Open **Inbox** on the receiving device to find the completed transfer.
 
-The Windows installer is unsigned. The Android release asset is debug-signed. See the [release notes](docs/release-0.4.0.md) and the [preview verification report](docs/verification-0.4.0-preview.5.md).
+The Windows installer is unsigned. The Android release asset is debug-signed. See the [release notes](docs/release-0.4.0.md) and the [current preview verification](docs/verification-0.4.1-preview.3.md).
 
 ## Platform support
 
 | Capability | Windows desktop | Web client | Android | iOS |
 | --- | --- | --- | --- | --- |
-| Host | Embedded Fastify host, verified on Windows | Join only | Join only | Join only |
+| Host | Embedded Fastify host with controls on Devices | Join only | Join only | Join only |
 | Pairing and discovery | Code, QR and UDP discovery | Code, QR links/images or manual address | Code, QR and UDP discovery. Pairing verified on emulator | Manual address and web Join UI. Device verification pending |
 | File and folder send | Verified | Verified in Windows Chrome | Native folder picker and nested transfers verified on emulator | Device verification pending |
 | Direct transfers | Verified | Uses Standard | Verified on emulator | Uses Standard |
 | Background transfers | Tray keeps the host running | Foreground with resume | Long uploads use a foreground service. Screen-off upload verified on emulator | Device verification pending |
 | Share intake and camera | Live QR on compatible Windows builds | Live QR in secure contexts. QR image picking over LAN HTTP | Share intake and live camera preview verified on emulator | Device verification pending |
 
-Windows can run the host and serve the browser UI. The browser itself joins an existing host. Android reports refer to the emulator unless a physical device is specified.
+Windows can run the host and serve the browser UI. The browser opened from another device joins an existing host. In this table, verification predates the new Devices layout unless the current preview report lists a fresh check. Android reports refer to the emulator unless a physical device is specified.
 
 ## How it works
 
@@ -42,7 +44,7 @@ The **host** creates invitations, approves devices and owns the session, live ro
 
 ```mermaid
 flowchart LR
-    A["Host Hub"] -->|Creates invitation and approves| H["Fastify host"]
+    A["Devices on Windows"] -->|Manages invitations and approvals| H["Fastify host"]
     B["Phone or desktop client"] -->|Code or QR confirmation| H
     B <-->|Authenticated WebSocket presence| H
     B -->|Upload chunks with file and chunk indexes| H
@@ -73,8 +75,8 @@ Uploads keep a record of confirmed chunks. Reselect the same files and destinati
 | --- | --- |
 | Phone cannot find or reach the host | Compare the host's displayed LAN address with the one you entered. Use the same Wi-Fi or hotspot and check for guest-network client isolation or a VPN. Try the alternate address listed in Host diagnostics. |
 | Windows marks the network Public | On a trusted network, review the profile in Windows Settings. **Fix connection** requests consent for two app-scoped inbound rules on the local subnet under Private and Domain profiles. TCP uses the bound session port. UDP 8788 provides discovery. |
-| Android reports cleartext or has Wi-Fi without internet | Use the host's private IPv4 address shown in the Hub. The Android app routes supported local HTTP traffic through its native bridge. Try the host address on the current hotspot or Wi-Fi interface. |
-| Default port is busy | The Fastify host starts at 8787 and searches higher ports if needed. Use the address and port shown in the Host Hub. The host health route is `GET /api/health`. |
+| Android reports cleartext or has Wi-Fi without internet | Use the host's private IPv4 address shown on Devices. The Android app routes supported local HTTP traffic through its native bridge. Try the host address on the current hotspot or Wi-Fi interface. |
+| Default port is busy | The Fastify host starts at 8787 and searches higher ports if needed. Use the address and port shown on Devices. The host health route is `GET /api/health`. |
 | A large transfer stalls | Keep both devices connected. Check available space on host and recipient. Standard assembly needs space for chunks and the finished file. Reselect the same files and destination to resume. |
 
 Open **Advanced connection settings → Network diagnostics → Test connection**. NearShare checks HTTP reachability and, once paired, the WebSocket and a verified 1 KiB transfer. Scrub private addresses and names before sharing a diagnostic report.

@@ -16,7 +16,7 @@ The Android emulator also decoded a Private QR image, waited for explicit pairin
 
 ### Upload revocation in 0.4.0-preview.3
 
-The fresh Windows host used a new empty inbox with approval enabled. Both packaged Windows roles opened, the Host Hub had no code-entry field, and the Electron vault restored the encrypted client credential after a forced exit. The Android export included only the Join page.
+The fresh Windows host used a new empty inbox with approval enabled. Both packaged Windows roles opened, the hosting interface had no code-entry field, and the Electron vault restored the encrypted client credential after a forced exit. The Android export included only the Join page.
 
 All 18 protocol and diagnostics tests passed, along with both history and inbox tests. The new protocol check revoked an authenticated client while the host was writing a multipart file. The host stopped the upload and removed the partial file. The client paired again and recovered the chunks it had already uploaded through the resumable protocol.
 
@@ -30,7 +30,7 @@ Physical Android camera, pairing, and Wi-Fi transfer remain pending. The Windows
 
 | Requirement | Evidence |
 | --- | --- |
-| Desktop role selection and separate interfaces | The packaged Windows launcher showed Join and Host. The packaged Host Hub opened with its local identity and had no code-entry field. The LAN URL redirected to Join. The Android static export contained no Host route or admin UI markers. |
+| Desktop role selection | The packaged build exercised host identity and client-only Join. LAN opened Join and the Android export omitted admin controls. The new [Devices opening page](verification-0.4.1-preview.3.md) has separate verification. |
 | Protected APIs and WebSocket upgrade | The reference suite rejected anonymous API and socket requests. A paired client received HTTP 403 for admin state, logs, diagnostics, QR, code refresh, settings, approval, and device removal. Requests from the LAN received HTTP 403 even with the test admin credential. |
 | One-time codes, expiry and throttling | The reference suite checked approval, denial without issuing a token, code validation with approval disabled, an expired code, a reused code, exponential delay, IP lockout, and the audit events. The production guard rejected self-pairing with the development flag set. The same host instance was rejected in development mode. |
 | QR pairing and role enforcement | The server's QR link contained the current code, and the browser completed pairing through the normal form using the QR link fragment. The grant carried the client role and the send, receive, notes and clipboard scopes. Revocation invalidated the grant and closed the socket. |
@@ -39,7 +39,7 @@ Physical Android camera, pairing, and Wi-Fi transfer remain pending. The Windows
 
 ## Prior network diagnostics request
 
-The current host binds to IPv4, searches subsequent ports if the starting port is occupied, reports the bound address and port, and advertises the actual LAN URL in the Host Hub and QR. The reference tests cover fallback, explicit connection error classification and the authenticated diagnostic round trip. Join exposes a health check before pairing. Its socket and transfer stages require a client session. Browser failures with no exposed cause are reported as unclassified.
+The host binds to IPv4, searches subsequent ports if the starting port is occupied, and advertises the actual LAN URL for the hosting UI and QR. The current Devices page shows that URL inline. The reference tests cover fallback, explicit connection error classification and the authenticated diagnostic round trip. Join exposes a health check before pairing. Its socket and transfer stages require a client session. Browser failures with no exposed cause are reported as unclassified.
 
 Windows provides the firewall action and network-profile warning in Electron. On the Windows test PC, the installed 0.2.0 preview has an enabled inbound TCP rule for its installed executable, limited to the Private profile and the local subnet. The current worktree also built an unsigned Windows x64 installer. Its unpacked executable passed credential restoration after a forced exit, credential clearing and stable client identity. The new installer and tray action were not run with elevation on this PC, which already has the preview installed.
 

@@ -5,6 +5,11 @@ contextBridge.exposeInMainWorld("nearShareDesktop", {
   preferences: (options) => ipcRenderer.invoke("nearshare:preferences",options),
   chrome: (dark) => ipcRenderer.invoke("nearshare:chrome", dark),
   info: () => ipcRenderer.invoke("nearshare:role-info"),
+  onRoleChange: (callback) => {
+    const listener = (_event, info) => callback(info);
+    ipcRenderer.on("nearshare:role-changed", listener);
+    return () => ipcRenderer.removeListener("nearshare:role-changed", listener);
+  },
   startHost: () => ipcRenderer.invoke("nearshare:start-host"),
   stopHost: () => ipcRenderer.invoke("nearshare:stop-host"),
   rememberJoin: () => ipcRenderer.invoke("nearshare:remember-join"),
@@ -13,6 +18,7 @@ contextBridge.exposeInMainWorld("nearShareDesktop", {
   inbox: (options) => ipcRenderer.invoke("nearshare:inbox", options),
   storage: (operation, ask) => ipcRenderer.invoke("nearshare:storage", operation, ask),
   fixFirewall: () => ipcRenderer.invoke("nearshare:firewall"),
+  shareInvite: (link) => ipcRenderer.invoke("nearshare:share-invite", link),
   revealInbox: (uploadId, relativePath) => ipcRenderer.invoke("nearshare:reveal-inbox", uploadId, relativePath),
   locateFile: (fields) => ipcRenderer.invoke("nearshare:locate-file", fields),
 });

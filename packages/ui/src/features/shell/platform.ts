@@ -1,4 +1,9 @@
 export type DiscoveredHost = { name: string; url: string };
+export type DesktopRole = {
+  hosting: boolean;
+  lastRole?: "host" | "join";
+  identity?: { token: string; id: string };
+};
 export type StorageStatus = {
   path: string; label: string; free?: number; total?: number; fileSystem?: string;
   warnings: string[]; canChange: boolean; canOpen?: boolean; canAsk: boolean;
@@ -14,9 +19,11 @@ declare global {
       fixFirewall(): Promise<boolean>;
       preferences(options?:Record<string,string>):Promise<Record<string,string>>;
       chrome(dark: boolean): Promise<void>;
-      info(): Promise<{ hosting: boolean; lastRole?: "host" | "join" }>;
-      startHost(): Promise<void>;
-      stopHost(): Promise<void>;
+      info(): Promise<DesktopRole>;
+      onRoleChange(callback: (info: DesktopRole) => void): () => void;
+      startHost(): Promise<DesktopRole>;
+      stopHost(): Promise<DesktopRole>;
+      shareInvite(link: string): Promise<void>;
       rememberJoin(): Promise<void>;
       deviceId(): Promise<string>;
       discover(): Promise<DiscoveredHost[]>;

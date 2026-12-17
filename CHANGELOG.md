@@ -4,6 +4,14 @@ Changes follow the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) form
 
 ## [Unreleased]
 
+## [0.4.1-preview.3]
+
+### Changed
+
+- Moved hosting status, invitations, approvals, devices and diagnostics onto Devices.
+- Windows starts and stops its local host in the existing app window. Android and LAN browsers open directly to Join.
+- Previous host links redirect to Devices locally and Join on another device.
+
 ## [0.4.1-preview.2]
 
 ### Fixed
@@ -17,7 +25,7 @@ Changes follow the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) form
 ### Added
 
 - Added Storage settings for Windows and Android Direct receive, with writable-folder checks, free space, and saved locations.
-- Added Windows History controls to open or locate a saved file and a Host Hub prompt when the Windows host uses a fallback port.
+- Added Windows History controls to open or locate a saved file and an inline notice when the Windows host uses a fallback port.
 
 ### Changed
 
@@ -129,7 +137,7 @@ Changes follow the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) form
 ## Appearance and workspace
 
 - Added Orange, Green, Cyan, Purple, Red, and Yellow accents with light, dark, and high-contrast modes.
-- Reworked the idle Host Hub and added loopback-authenticated Host participation in the existing file, clipboard, and note flows.
+- Added loopback-authenticated host participation in the existing file, clipboard and note flows.
 - Added full-page Send and Inbox views, a touch-friendly file picker, a recipient dialog, and Android Back handling. Kept the existing chunk upload and resume formats.
 
 ## Early workspace changes

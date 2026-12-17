@@ -10,6 +10,8 @@ An IPv4 UDP announcement on port 8788 is a UTF-8 JSON object with `type: "nearsh
 
 Admin operations require a loopback peer, a loopback HTTP Host header and the running instance’s bearer token. Admin paths include `GET /api/admin/state`, `GET /api/admin/logs`, `POST /api/admin/settings`, `POST /api/admin/code`, `POST /api/admin/pending/:id` and `DELETE /api/admin/devices/:id`. A host may authenticate locally as a participant with that identity. Production hosts refuse code-based self-pairing.
 
+The local Devices page uses the admin state endpoint to display the bound `port`, `lanUrl`, adapter name when available, and whether the local participant is ready for Direct. The opening page on another device uses Join. Moving the controls on the local page does not change the invitation, approval, or transfer protocol.
+
 `GET /api/client/session` checks a grant. `POST /api/client/forget` revokes it. Clients send bearer authentication on protected requests. The server scopes file send, receive, notes and clipboard capabilities and closes sockets for revoked tokens. If a Private session check receives HTTP 401 or 403 without authenticated response metadata, the client returns to Join and asks for a fresh code. It keeps the saved credential until it expires or is replaced.
 
 The host saves the approval and Private pairing preferences with the selected inbox. Restarting creates a new host instance and invitation. The preferences file contains only the two settings.
