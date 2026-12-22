@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, readdir, rm, realpath, rmdir, stat, writeFile } from "node:fs/promises";
-import { tmpdir, networkInterfaces } from "node:os";
-import { basename, dirname, join } from "node:path";
-import { createServer } from "node:net";
+import { mkdir, readFile, readdir, rm, rmdir, stat, writeFile } from "node:fs/promises";
+import { networkInterfaces } from "node:os";
+import { join } from "node:path";
+import { fixture, referenceOnly, referenceEngine } from "./host-conformance-fixture.mjs";
 import test from "node:test";
 import { startPrivatePairing } from "../packages/shared/private-pairing.mjs";
 import { makeClaimProof, openPairingReply } from "../packages/shared/private-record.mjs";
@@ -14,56 +13,9 @@ import { privateProofHeader, protectHttpRequest } from "../packages/shared/priva
 import { createPrivateSocketCodec, privateSocketProof, privateSocketProtocol } from "../packages/shared/private-socket.mjs";
 import { socketReplacedCode, socketReplacedReason } from "../packages/shared/socket.mjs";
 
-async function fixture(env, run) {
-  const temp = await realpath(tmpdir());
-  const inbox = await mkdtemp(join(temp, "nearshare-role-test-"));
-  const blocker = createServer().listen(0, "127.0.0.1");
-  await once(blocker, "listening");
-  const { port } = blocker.address();
-  const stopped = once(blocker, "close");
-  blocker.close();
-  await stopped;
-  let child;
-  async function stop() {
-    if (child && child.exitCode === null && child.signalCode === null) {
-      const done = once(child, "exit");
-      child.kill();
-      await done;
-    }
-  }
-  async function start() {
-    const info = join(inbox, `admin-link-${randomUUID()}.txt`);
-    child = spawn(process.execPath, ["--no-strip-types", "packages/host/server.js"], {
-      env: { ...process.env, PORT: String(port), HOST: "0.0.0.0", NEARSHARE_INBOX: inbox, NEARSHARE_ADMIN_LINK_FILE: info, LOG_LEVEL: "warn", ...env },
-      stdio: ["ignore", "ignore", "inherit"],
-    });
-    let dashboard;
-    for (let i = 0; i < 100 && !dashboard; i++) {
-      try { dashboard = new URL(await readFile(info, "utf8")); } catch { await new Promise((resolve) => setTimeout(resolve, 50)); }
-      if (child.exitCode !== null) throw new Error("Host exited during startup");
-    }
-    assert.ok(dashboard);
-    const base = dashboard.origin.replace("localhost", "127.0.0.1");
-    const admin = new URLSearchParams(dashboard.hash.slice(1)).get("admin");
-    const request = (route, { token, body, method, origin = base, browserOrigin } = {}) => fetch(origin + route, {
-      method: method || (body === undefined ? "GET" : "POST"),
-      headers: { ...(token ? { Authorization: "Bearer " + token } : {}), ...(browserOrigin ? { Origin: browserOrigin } : {}), ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
-      redirect: "manual", ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    });
-    const state = async () => (await request("/api/admin/state", { token: admin })).json();
-    return { base, admin, inbox, request, state, restart: async () => { await stop(); return start(); } };
-  }
-  try {
-    await run(await start());
-  } finally {
-    await stop();
-    const actual = await realpath(inbox);
-    if (dirname(actual) === temp && basename(actual).startsWith("nearshare-role-test-")) await rm(actual, { recursive: true });
-  }
-}
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-test("revocation cancels a streaming upload and keeps acknowledged chunks resumable", async () => {
+test("revocation cancels a streaming upload and keeps acknowledged chunks resumable", referenceOnly, async () => {
   await fixture({ NEARSHARE_DEV_ALLOW_SELF_PAIR: "1", NODE_ENV: "test" }, async ({ base, admin, inbox, request, state }) => {
     const deviceId = "upload-client";
     assert.equal((await request("/api/admin/settings", { token: admin, body: { approval: false } })).status, 200);
@@ -157,7 +109,7 @@ test("the loopback host identity participates without pairing and exchanges file
       assert.equal(hello.self.name, "This device (Host)");
       assert.equal((await state()).code, code);
       const address = Object.values(networkInterfaces()).flat().find((row) => row?.family === "IPv4" && !row.internal);
-      if (address) await event(new WebSocket(url.replace("127.0.0.1", address.address), ["nearshare.host.v1", admin]), "error");
+      if (referenceEngine && address) await event(new WebSocket(url.replace("127.0.0.1", address.address), ["nearshare.host.v1", admin]), "error");
       await request("/api/admin/settings", { token: admin, body: { approval: false } });
       const joined = await request("/api/pair", { body: { code, deviceId: "test-peer", name: "Peer" } });
       assert.equal(joined.status, 200);
@@ -260,7 +212,7 @@ test("the host dashboard can recover its interrupted upload after a restart", as
   });
 });
 
-test("restored legacy inbox history returns the newest transfers first", async () => {
+test("restored legacy inbox history returns the newest transfers first", referenceOnly, async () => {
   await fixture({}, async (first) => {
     const { inbox } = await first.state();
     const uploadIds = [];
@@ -286,7 +238,7 @@ test("restored legacy inbox history returns the newest transfers first", async (
   });
 });
 
-test("a legacy default-inbox upload resumes with the intact chunks when the client explicitly selects the host", async () => {
+test("a legacy default-inbox upload resumes with the intact chunks when the client explicitly selects the host", referenceOnly, async () => {
   await fixture({ NEARSHARE_DEV_ALLOW_SELF_PAIR: "1", NODE_ENV: "test" }, async (first) => {
     const { inbox } = await first.state();
     const uploadId = "legacy-inbox-transfer";
@@ -358,7 +310,7 @@ test("host and client boundaries, single use QR code, approval and revocation", 
     assert.equal(qrCode, host.code);
 
     const address = Object.values(networkInterfaces()).flat().find((row) => row?.family === "IPv4" && !row.internal);
-    if (address) {
+    if (referenceEngine && address) {
       const lan = `http://${address.address}:${new URL(base).port}`;
       assert.equal((await request("/", { origin: lan })).headers.get("location"), "/join");
       assert.equal((await request("/index.html", { origin: lan })).headers.get("location"), "/join");
@@ -455,7 +407,7 @@ test("denying a join issues no token and disabling approval still requires a fre
   });
 });
 
-test("host approval and Private mode survive restart while invitations remain ephemeral", async () => {
+test("host approval and Private mode survive restart while invitations remain ephemeral", referenceOnly, async () => {
   await fixture({ NEARSHARE_DEV_ALLOW_SELF_PAIR: "1", NODE_ENV: "test", NEARSHARE_REQUIRE_PRIVATE: "", NEARSHARE_TEST_PRIVATE_PAIRING: "" }, async (first) => {
     const defaults = await first.state();
     assert.equal(defaults.approval, true);

@@ -1,22 +1,23 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { spawn } from "node:child_process";
-import { mkdtemp, readFile, readdir, realpath, rm, stat } from "node:fs/promises";
+import { mkdtemp, readdir, realpath, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, basename, join } from "node:path";
 import { once } from "node:events";
 import { startPrivatePairing } from "../packages/shared/private-pairing.mjs";
 import { openPairingReply } from "../packages/shared/private-record.mjs";
 import { privateFetch } from "../packages/shared/private-fetch.mjs";
+import { referenceEngine, startFixtureHost } from "./host-conformance-fixture.mjs";
 
 const revokeDuringFinalize = process.argv.includes("--revoke-during-finalize");
 if (revokeDuringFinalize && process.argv.some(arg => ["--private", "--direct"].includes(arg))) {
   throw new Error("The finalization revocation check observes Turbo's assembled file. Run it without --private or --direct.");
 }
+if (revokeDuringFinalize && !referenceEngine) throw Error("This check inspects Fastify's temporary files.");
 const temp = await realpath(tmpdir());
 const inbox = await mkdtemp(join(temp, "nearshare-transfer-check-"));
 const port = 18787;
-const base = `http://127.0.0.1:${port}`;
+let base;
 const bytes = (process.argv.includes("--ten-gib") ? 10 : 2) * 1024 ** 3 + 17;
 const direct=process.argv.includes("--direct");
 const privateMode = process.argv.includes("--private");
@@ -44,33 +45,17 @@ async function request(path, options) {
 }
 
 async function start(senderId = metadata.senderId) {
-  const link = join(inbox, `admin-${randomUUID()}.txt`);
-  host = spawn(process.execPath, ["packages/host/server.js"], {
-    env: {
-      ...process.env, PORT: String(port), HOST: "127.0.0.1", NEARSHARE_INBOX: inbox, NEARSHARE_ADMIN_LINK_FILE: link,
-      LOG_LEVEL: "warn", NODE_ENV: "test", NEARSHARE_DEV_ALLOW_SELF_PAIR: "1", NEARSHARE_TEST_PRIVATE_PAIRING: privateMode ? "1" : "",
-    },
-    stdio: ["ignore", "ignore", "inherit"],
-    windowsHide: true,
+  host = await startFixtureHost({ inbox, port, env: {
+    HOST: "127.0.0.1", NODE_ENV: "test", NEARSHARE_DEV_ALLOW_SELF_PAIR: "1",
+    NEARSHARE_TEST_PRIVATE_PAIRING: privateMode ? "1" : "",
+  } });
+  ({ base, admin } = host);
+  token = admin;
+  await request("/api/admin/settings", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ approval: false }),
   });
-  let startupError;
-  host.once("error", (error) => { startupError = error; });
-  for (let attempt = 0; attempt < 100; attempt++) {
-    if (startupError) throw startupError;
-    if (host.exitCode !== null) throw new Error("Test host exited before startup.");
-    try {
-      admin = new URLSearchParams(new URL(await readFile(link, "utf8")).hash.slice(1)).get("admin");
-      token = admin;
-      await request("/api/admin/settings", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ approval: false }),
-      });
-      token = await pair(senderId);
-      if(direct){await negotiate(true);await negotiate(false);}
-      return;
-    } catch {}
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-  throw new Error("Test host did not start.");
+  token = await pair(senderId);
+  if (direct) { await negotiate(true); await negotiate(false); }
 }
 
 async function negotiate(isHost){
@@ -123,10 +108,8 @@ async function pair(deviceId) {
 }
 
 async function stop() {
-  if (!host?.pid || host.exitCode !== null || host.signalCode !== null) return;
-  const exit = once(host, "exit");
-  host.kill();
-  await exit;
+  await host?.stop();
+  host = undefined;
 }
 
 async function session(body) {
