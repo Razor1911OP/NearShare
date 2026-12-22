@@ -1,0 +1,866 @@
+[
+  {
+    "mode": "light",
+    "style": "material",
+    "palette": "orange",
+    "contrasts": {
+      "heading": 18.67919672799126,
+      "label": 18.67919672799126,
+      "helper": 9.435699384914903,
+      "codePlaceholder": 8.205224394374277,
+      "pair": 16.243311111083298,
+      "scan": 16.229927938169435,
+      "more": 18.67919672799126,
+      "advanced": 18.67919672799126,
+      "history": 8.30876466897026,
+      "codeOutline": 4.66020110712565,
+      "enabledPair": 6.576622281081222
+    }
+  },
+  {
+    "mode": "light",
+    "style": "material",
+    "palette": "green",
+    "contrasts": {
+      "heading": 15.829047464886685,
+      "label": 15.829047464886685,
+      "helper": 7.212896962613618,
+      "codePlaceholder": 6.1964238153355815,
+      "pair": 13.598348512933738,
+      "scan": 14.201988327541978,
+      "more": 15.829047464886685,
+      "advanced": 15.829047464886685,
+      "history": 6.316135138431899,
+      "codeOutline": 3.794923540516496,
+      "enabledPair": 7.241785680144794
+    }
+  },
+  {
+    "mode": "light",
+    "style": "material",
+    "palette": "cyan",
+    "contrasts": {
+      "heading": 16.05789132309715,
+      "label": 16.05789132309715,
+      "helper": 7.278676713094472,
+      "codePlaceholder": 6.258957493888487,
+      "pair": 13.808232346950415,
+      "scan": 14.254525204195494,
+      "more": 16.05789132309715,
+      "advanced": 16.05789132309715,
+      "history": 6.435066313158747,
+      "codeOutline": 3.8619961605309645,
+      "enabledPair": 7.165516168581719
+    }
+  },
+  {
+    "mode": "light",
+    "style": "material",
+    "palette": "purple",
+    "contrasts": {
+      "heading": 17.75202702930591,
+      "label": 17.75202702930591,
+      "helper": 8.366930823100047,
+      "codePlaceholder": 7.16825919998442,
+      "pair": 15.208818354260773,
+      "scan": 14.258944107096065,
+      "more": 17.75202702930591,
+      "advanced": 17.75202702930591,
+      "history": 7.3486617214555885,
+      "codeOutline": 4.244467001304721,
+      "enabledPair": 7.714255840635511
+    }
+  },
+  {
+    "mode": "light",
+    "style": "material",
+    "palette": "red",
+    "contrasts": {
+      "heading": 16.205109385952333,
+      "label": 16.205109385952333,
+      "helper": 7.476057552079699,
+      "codePlaceholder": 6.515495769692803,
+      "pair": 14.12299476242127,
+      "scan": 14.605837212722559,
+      "more": 16.205109385952333,
+      "advanced": 16.205109385952333,
+      "history": 6.565411995344948,
+      "codeOutline": 3.958221691553508,
+      "enabledPair": 7.093197811472273
+    }
+  },
+  {
+    "mode": "light",
+    "style": "material",
+    "palette": "yellow",
+    "contrasts": {
+      "heading": 16.17198513246897,
+      "label": 16.17198513246897,
+      "helper": 7.388836903232836,
+      "codePlaceholder": 6.3115234565490566,
+      "pair": 13.814063680020046,
+      "scan": 14.36885957700529,
+      "more": 16.17198513246897,
+      "advanced": 16.17198513246897,
+      "history": 6.428319455255421,
+      "codeOutline": 3.856336957305934,
+      "enabledPair": 6.8845864169835185
+    }
+  },
+  {
+    "mode": "light",
+    "style": "material",
+    "palette": "indigo",
+    "contrasts": {
+      "heading": 15.943456723076752,
+      "label": 15.943456723076752,
+      "helper": 7.264223199020445,
+      "codePlaceholder": 6.28795856221559,
+      "pair": 13.800759209422804,
+      "scan": 14.199887378947494,
+      "more": 15.943456723076752,
+      "advanced": 15.943456723076752,
+      "history": 6.363427127353109,
+      "codeOutline": 3.852119644569977,
+      "enabledPair": 7.6540906459444695
+    }
+  },
+  {
+    "mode": "light",
+    "style": "material",
+    "palette": "teal",
+    "contrasts": {
+      "heading": 15.898095522614891,
+      "label": 15.898095522614891,
+      "helper": 7.258483685678338,
+      "codePlaceholder": 6.215749298930489,
+      "pair": 13.61421756640463,
+      "scan": 14.007271499455452,
+      "more": 15.898095522614891,
+      "advanced": 15.898095522614891,
+      "history": 6.339671967036697,
+      "codeOutline": 3.811899596348991,
+      "enabledPair": 7.496875146572461
+    }
+  },
+  {
+    "mode": "light",
+    "style": "material",
+    "palette": "rose",
+    "contrasts": {
+      "heading": 16.09340680405741,
+      "label": 16.09340680405741,
+      "helper": 7.311128338705905,
+      "codePlaceholder": 6.401492061253505,
+      "pair": 14.091096629953546,
+      "scan": 14.652757390881698,
+      "more": 16.09340680405741,
+      "advanced": 16.09340680405741,
+      "history": 6.444961186940948,
+      "codeOutline": 3.912471592566341,
+      "enabledPair": 7.007792577101416
+    }
+  },
+  {
+    "mode": "light",
+    "style": "material",
+    "palette": "slate",
+    "contrasts": {
+      "heading": 16.381414510898512,
+      "label": 16.381414510898512,
+      "helper": 7.47393544584545,
+      "codePlaceholder": 6.442003849686854,
+      "pair": 14.119620928915698,
+      "scan": 13.856825252225644,
+      "more": 16.381414510898512,
+      "advanced": 16.381414510898512,
+      "history": 6.6215149440386,
+      "codeOutline": 3.895221408291873,
+      "enabledPair": 9.025607283033882
+    }
+  },
+  {
+    "mode": "light",
+    "style": "material",
+    "palette": "lime",
+    "contrasts": {
+      "heading": 15.868917731713703,
+      "label": 15.868917731713703,
+      "helper": 7.2133079206486475,
+      "codePlaceholder": 6.1524939357610045,
+      "pair": 13.535179862761115,
+      "scan": 14.037080564899032,
+      "more": 15.868917731713703,
+      "advanced": 15.868917731713703,
+      "history": 6.329184136178462,
+      "codeOutline": 3.819379649071864,
+      "enabledPair": 7.246597103244307
+    }
+  },
+  {
+    "mode": "light",
+    "style": "material",
+    "palette": "copper",
+    "contrasts": {
+      "heading": 15.959127219670451,
+      "label": 15.959127219670451,
+      "helper": 7.288661668320936,
+      "codePlaceholder": 6.307470942338888,
+      "pair": 13.810729017738874,
+      "scan": 14.147866516366289,
+      "more": 15.959127219670451,
+      "advanced": 15.959127219670451,
+      "history": 6.460341507591497,
+      "codeOutline": 3.8667021484733026,
+      "enabledPair": 7.113022283673093
+    }
+  },
+  {
+    "mode": "light",
+    "style": "glass",
+    "palette": "orange",
+    "contrasts": {
+      "heading": 18.436905102179654,
+      "label": 18.4257807119254,
+      "helper": 9.1700669585228,
+      "codePlaceholder": 8.205224394374277,
+      "pair": 16.243311111083298,
+      "scan": 16.229927938169435,
+      "more": 18.164215233174556,
+      "advanced": 18.040004917472572,
+      "history": 8.08081649048183,
+      "codeOutline": 4.66020110712565,
+      "enabledPair": 6.576622281081222
+    }
+  },
+  {
+    "mode": "light",
+    "style": "glass",
+    "palette": "green",
+    "contrasts": {
+      "heading": 15.58242795390042,
+      "label": 15.55363308067018,
+      "helper": 6.984764375800399,
+      "codePlaceholder": 6.1964238153355815,
+      "pair": 13.598348512933738,
+      "scan": 14.201988327541978,
+      "more": 15.438229816241343,
+      "advanced": 15.292919536363849,
+      "history": 6.143494021154496,
+      "codeOutline": 3.794923540516496,
+      "enabledPair": 7.241785680144794
+    }
+  },
+  {
+    "mode": "light",
+    "style": "glass",
+    "palette": "cyan",
+    "contrasts": {
+      "heading": 15.80004076347597,
+      "label": 15.773659099688086,
+      "helper": 7.05190751082849,
+      "codePlaceholder": 6.258957493888487,
+      "pair": 13.808232346950415,
+      "scan": 14.254525204195494,
+      "more": 15.669676984505045,
+      "advanced": 15.542568195552173,
+      "history": 6.260243241921448,
+      "codeOutline": 3.8619961605309645,
+      "enabledPair": 7.165516168581719
+    }
+  },
+  {
+    "mode": "light",
+    "style": "glass",
+    "palette": "purple",
+    "contrasts": {
+      "heading": 17.46659075882085,
+      "label": 17.46659075882085,
+      "helper": 8.131231726968549,
+      "codePlaceholder": 7.16825919998442,
+      "pair": 15.208818354260773,
+      "scan": 14.258944107096065,
+      "more": 17.251946795134803,
+      "advanced": 17.218004242953228,
+      "history": 7.147933160438857,
+      "codeOutline": 4.244467001304721,
+      "enabledPair": 7.714255840635511
+    }
+  },
+  {
+    "mode": "light",
+    "style": "glass",
+    "palette": "red",
+    "contrasts": {
+      "heading": 15.99529695948419,
+      "label": 15.886190311168296,
+      "helper": 7.22909261744727,
+      "codePlaceholder": 6.515495769692803,
+      "pair": 14.12299476242127,
+      "scan": 14.605837212722559,
+      "more": 15.66978796121293,
+      "advanced": 15.659849057819704,
+      "history": 6.385014211189193,
+      "codeOutline": 3.958221691553508,
+      "enabledPair": 7.093197811472273
+    }
+  },
+  {
+    "mode": "light",
+    "style": "glass",
+    "palette": "yellow",
+    "contrasts": {
+      "heading": 15.899736501026936,
+      "label": 15.881364236372308,
+      "helper": 7.149073796063514,
+      "codePlaceholder": 6.3115234565490566,
+      "pair": 13.814063680020046,
+      "scan": 14.36885957700529,
+      "more": 15.656161304285927,
+      "advanced": 15.64721439314458,
+      "history": 6.252007755224637,
+      "codeOutline": 3.856336957305934,
+      "enabledPair": 6.8845864169835185
+    }
+  },
+  {
+    "mode": "light",
+    "style": "glass",
+    "palette": "indigo",
+    "contrasts": {
+      "heading": 15.686646694292598,
+      "label": 15.686646694292598,
+      "helper": 7.031473286347044,
+      "codePlaceholder": 6.28795856221559,
+      "pair": 13.800759209422804,
+      "scan": 14.199887378947494,
+      "more": 15.432619148522509,
+      "advanced": 15.40375315255558,
+      "history": 6.189055591253038,
+      "codeOutline": 3.852119644569977,
+      "enabledPair": 7.6540906459444695
+    }
+  },
+  {
+    "mode": "light",
+    "style": "glass",
+    "palette": "teal",
+    "contrasts": {
+      "heading": 15.638660869299166,
+      "label": 15.595854437564247,
+      "helper": 7.052733576075433,
+      "codePlaceholder": 6.215749298930489,
+      "pair": 13.61421756640463,
+      "scan": 14.007271499455452,
+      "more": 15.463213190848442,
+      "advanced": 15.437747528501069,
+      "history": 6.1666747676139915,
+      "codeOutline": 3.811899596348991,
+      "enabledPair": 7.496875146572461
+    }
+  },
+  {
+    "mode": "light",
+    "style": "glass",
+    "palette": "rose",
+    "contrasts": {
+      "heading": 15.983831375494685,
+      "label": 15.874859240192011,
+      "helper": 7.113653467340011,
+      "codePlaceholder": 6.401492061253505,
+      "pair": 14.091096629953546,
+      "scan": 14.652757390881698,
+      "more": 15.76648944533345,
+      "advanced": 15.658721035836747,
+      "history": 6.267835405395295,
+      "codeOutline": 3.912471592566341,
+      "enabledPair": 7.007792577101416
+    }
+  },
+  {
+    "mode": "light",
+    "style": "glass",
+    "palette": "slate",
+    "contrasts": {
+      "heading": 16.11799375446037,
+      "label": 15.987352547745655,
+      "helper": 7.197283070085149,
+      "codePlaceholder": 6.442003849686854,
+      "pair": 14.119620928915698,
+      "scan": 13.856825252225644,
+      "more": 15.904498265464667,
+      "advanced": 15.77504624941272,
+      "history": 6.441361396504856,
+      "codeOutline": 3.895221408291873,
+      "enabledPair": 9.025607283033882
+    }
+  },
+  {
+    "mode": "light",
+    "style": "glass",
+    "palette": "lime",
+    "contrasts": {
+      "heading": 15.602184889308683,
+      "label": 15.493868267194884,
+      "helper": 6.955767465704261,
+      "codePlaceholder": 6.1524939357610045,
+      "pair": 13.535179862761115,
+      "scan": 14.037080564899032,
+      "more": 15.401013508261734,
+      "advanced": 15.293490418054818,
+      "history": 6.15632534025473,
+      "codeOutline": 3.819379649071864,
+      "enabledPair": 7.246597103244307
+    }
+  },
+  {
+    "mode": "light",
+    "style": "glass",
+    "palette": "copper",
+    "contrasts": {
+      "heading": 15.663627643395362,
+      "label": 15.654224537594537,
+      "helper": 7.043735289749682,
+      "codePlaceholder": 6.307470942338888,
+      "pair": 13.810729017738874,
+      "scan": 14.147866516366289,
+      "more": 15.42284066763294,
+      "advanced": 15.41370455100861,
+      "history": 6.283850056946121,
+      "codeOutline": 3.8667021484733026,
+      "enabledPair": 7.113022283673093
+    }
+  },
+  {
+    "mode": "dark",
+    "style": "material",
+    "palette": "orange",
+    "contrasts": {
+      "heading": 16.480668589634334,
+      "label": 16.480668589634334,
+      "helper": 9.61610466561936,
+      "codePlaceholder": 11.081650629721945,
+      "pair": 18.992410940318816,
+      "scan": 15.585740898752968,
+      "more": 16.480668589634334,
+      "advanced": 16.480668589634334,
+      "history": 10.589671373389285,
+      "codeOutline": 5.577090321728906,
+      "enabledPair": 8.802863287625815
+    }
+  },
+  {
+    "mode": "dark",
+    "style": "material",
+    "palette": "green",
+    "contrasts": {
+      "heading": 11.489820038195141,
+      "label": 11.489820038195141,
+      "helper": 7.110723559493544,
+      "codePlaceholder": 8.768923746618674,
+      "pair": 14.169212870438257,
+      "scan": 10.666040194477683,
+      "more": 11.489820038195141,
+      "advanced": 11.489820038195141,
+      "history": 8.087431946158665,
+      "codeOutline": 4.500987640315267,
+      "enabledPair": 11.004776258699527
+    }
+  },
+  {
+    "mode": "dark",
+    "style": "material",
+    "palette": "cyan",
+    "contrasts": {
+      "heading": 11.643772375406826,
+      "label": 11.643772375406826,
+      "helper": 7.216491374824187,
+      "codePlaceholder": 8.858275446244098,
+      "pair": 14.292782680313874,
+      "scan": 10.893155753163784,
+      "more": 11.643772375406826,
+      "advanced": 11.643772375406826,
+      "history": 8.179227662311895,
+      "codeOutline": 4.56210870010051,
+      "enabledPair": 11.11775945472888
+    }
+  },
+  {
+    "mode": "dark",
+    "style": "material",
+    "palette": "purple",
+    "contrasts": {
+      "heading": 15.003426633155248,
+      "label": 15.003426633155248,
+      "helper": 8.9358581266785,
+      "codePlaceholder": 10.414642357922363,
+      "pair": 17.48632535482297,
+      "scan": 15.457852036318751,
+      "more": 15.003426633155248,
+      "advanced": 15.003426633155248,
+      "history": 10.387114412419766,
+      "codeOutline": 5.426923465167109,
+      "enabledPair": 9.661235350221132
+    }
+  },
+  {
+    "mode": "dark",
+    "style": "material",
+    "palette": "red",
+    "contrasts": {
+      "heading": 12.353765403548898,
+      "label": 12.353765403548898,
+      "helper": 7.599771837435263,
+      "codePlaceholder": 9.126144921889026,
+      "pair": 14.834952392709441,
+      "scan": 11.400984145736063,
+      "more": 12.353765403548898,
+      "advanced": 12.353765403548898,
+      "history": 8.844676447936854,
+      "codeOutline": 4.740265372827066,
+      "enabledPair": 9.540873628967327
+    }
+  },
+  {
+    "mode": "dark",
+    "style": "material",
+    "palette": "yellow",
+    "contrasts": {
+      "heading": 11.778085059038414,
+      "label": 11.778085059038414,
+      "helper": 7.246192775706634,
+      "codePlaceholder": 9.13444690056986,
+      "pair": 14.847285449384145,
+      "scan": 11.236166832264482,
+      "more": 11.778085059038414,
+      "advanced": 11.778085059038414,
+      "history": 8.164575512599061,
+      "codeOutline": 4.535675860891596,
+      "enabledPair": 12.393434174643955
+    }
+  },
+  {
+    "mode": "dark",
+    "style": "material",
+    "palette": "indigo",
+    "contrasts": {
+      "heading": 11.685359440329144,
+      "label": 11.685359440329144,
+      "helper": 7.204698351574695,
+      "codePlaceholder": 8.732442092179916,
+      "pair": 14.163219563061846,
+      "scan": 10.776433756129101,
+      "more": 11.685359440329144,
+      "advanced": 11.685359440329144,
+      "history": 8.51814698835658,
+      "codeOutline": 4.547439941410032,
+      "enabledPair": 9.795275537620174
+    }
+  },
+  {
+    "mode": "dark",
+    "style": "material",
+    "palette": "teal",
+    "contrasts": {
+      "heading": 11.516475155950644,
+      "label": 11.516475155950644,
+      "helper": 7.183604109956374,
+      "codePlaceholder": 8.839483056653513,
+      "pair": 14.171115982338716,
+      "scan": 10.882845312677837,
+      "more": 11.516475155950644,
+      "advanced": 11.516475155950644,
+      "history": 8.175107611164785,
+      "codeOutline": 4.513066726870212,
+      "enabledPair": 11.113365242217471
+    }
+  },
+  {
+    "mode": "dark",
+    "style": "material",
+    "palette": "rose",
+    "contrasts": {
+      "heading": 13.232026648184355,
+      "label": 13.232026648184355,
+      "helper": 8.122419072582394,
+      "codePlaceholder": 9.658438698106295,
+      "pair": 15.734317214017535,
+      "scan": 11.546517780199105,
+      "more": 13.232026648184355,
+      "advanced": 13.232026648184355,
+      "history": 9.46602860071168,
+      "codeOutline": 5.04836072177416,
+      "enabledPair": 9.1844634683527
+    }
+  },
+  {
+    "mode": "dark",
+    "style": "material",
+    "palette": "slate",
+    "contrasts": {
+      "heading": 11.965408187947936,
+      "label": 11.965408187947936,
+      "helper": 7.372964556635588,
+      "codePlaceholder": 8.945093681377138,
+      "pair": 14.516779018120193,
+      "scan": 12.120404708154588,
+      "more": 11.965408187947936,
+      "advanced": 11.965408187947936,
+      "history": 8.229939912680456,
+      "codeOutline": 4.639110762240203,
+      "enabledPair": 11.126704645308076
+    }
+  },
+  {
+    "mode": "dark",
+    "style": "material",
+    "palette": "lime",
+    "contrasts": {
+      "heading": 11.523149630509867,
+      "label": 11.523149630509867,
+      "helper": 7.144760224464743,
+      "codePlaceholder": 8.961855008891158,
+      "pair": 14.45378053146964,
+      "scan": 10.986570229982805,
+      "more": 11.523149630509867,
+      "advanced": 11.523149630509867,
+      "history": 8.018383885039782,
+      "codeOutline": 4.491372246253987,
+      "enabledPair": 12.709266070086796
+    }
+  },
+  {
+    "mode": "dark",
+    "style": "material",
+    "palette": "copper",
+    "contrasts": {
+      "heading": 11.891427547517432,
+      "label": 11.891427547517432,
+      "helper": 7.375461476345052,
+      "codePlaceholder": 8.967129903355813,
+      "pair": 14.457668296001279,
+      "scan": 11.228461587063636,
+      "more": 11.891427547517432,
+      "advanced": 11.891427547517432,
+      "history": 8.634778097234571,
+      "codeOutline": 4.616632231650924,
+      "enabledPair": 10.777155191344281
+    }
+  },
+  {
+    "mode": "dark",
+    "style": "glass",
+    "palette": "orange",
+    "contrasts": {
+      "heading": 13.691920654754924,
+      "label": 13.782597642348286,
+      "helper": 9.366914865646043,
+      "codePlaceholder": 11.081650629721945,
+      "pair": 18.992410940318816,
+      "scan": 15.585740898752968,
+      "more": 16.201345470888764,
+      "advanced": 15.878249190812578,
+      "history": 9.168478512747678,
+      "codeOutline": 4.774128808322003,
+      "enabledPair": 8.802863287625815
+    }
+  },
+  {
+    "mode": "dark",
+    "style": "glass",
+    "palette": "green",
+    "contrasts": {
+      "heading": 9.146684567587073,
+      "label": 9.20496968025389,
+      "helper": 6.801133157608874,
+      "codePlaceholder": 8.768923746618674,
+      "pair": 14.169212870438257,
+      "scan": 10.666040194477683,
+      "more": 11.4013810416903,
+      "advanced": 10.840825939113175,
+      "history": 7.0936735605425145,
+      "codeOutline": 3.7290636114254925,
+      "enabledPair": 11.004776258699527
+    }
+  },
+  {
+    "mode": "dark",
+    "style": "glass",
+    "palette": "cyan",
+    "contrasts": {
+      "heading": 9.323253666742925,
+      "label": 9.38049036522086,
+      "helper": 6.912545627028991,
+      "codePlaceholder": 8.858275446244098,
+      "pair": 14.292782680313874,
+      "scan": 10.893155753163784,
+      "more": 11.45357527402051,
+      "advanced": 10.991035067045415,
+      "history": 7.269401235878901,
+      "codeOutline": 3.7852752068190547,
+      "enabledPair": 11.11775945472888
+    }
+  },
+  {
+    "mode": "dark",
+    "style": "glass",
+    "palette": "purple",
+    "contrasts": {
+      "heading": 12.842350228460141,
+      "label": 13.068234884790616,
+      "helper": 9.018789285544486,
+      "codePlaceholder": 10.414642357922363,
+      "pair": 17.48632535482297,
+      "scan": 15.457852036318751,
+      "more": 15.045624823785326,
+      "advanced": 14.969111618208267,
+      "history": 9.048096296268486,
+      "codeOutline": 4.900358887278739,
+      "enabledPair": 9.661235350221132
+    }
+  },
+  {
+    "mode": "dark",
+    "style": "glass",
+    "palette": "red",
+    "contrasts": {
+      "heading": 9.895808868443586,
+      "label": 10.114501516160876,
+      "helper": 7.449275540954562,
+      "codePlaceholder": 9.126144921889026,
+      "pair": 14.834952392709441,
+      "scan": 11.400984145736063,
+      "more": 12.373231774895215,
+      "advanced": 12.043195100873783,
+      "history": 8.025683787846328,
+      "codeOutline": 3.9825456148710616,
+      "enabledPair": 9.540873628967327
+    }
+  },
+  {
+    "mode": "dark",
+    "style": "glass",
+    "palette": "yellow",
+    "contrasts": {
+      "heading": 9.456427756264906,
+      "label": 9.43685180720638,
+      "helper": 6.930913769187463,
+      "codePlaceholder": 9.13444690056986,
+      "pair": 14.847285449384145,
+      "scan": 11.236166832264482,
+      "more": 11.680524219439665,
+      "advanced": 10.90713588112286,
+      "history": 7.355295525339603,
+      "codeOutline": 3.734892380087041,
+      "enabledPair": 12.393434174643955
+    }
+  },
+  {
+    "mode": "dark",
+    "style": "glass",
+    "palette": "indigo",
+    "contrasts": {
+      "heading": 9.343977417998884,
+      "label": 9.487321772539278,
+      "helper": 7.1471169889021,
+      "codePlaceholder": 8.732442092179916,
+      "pair": 14.163219563061846,
+      "scan": 10.776433756129101,
+      "more": 11.915908796004157,
+      "advanced": 11.455769167559179,
+      "history": 7.898620969702579,
+      "codeOutline": 3.8073727623745897,
+      "enabledPair": 9.795275537620174
+    }
+  },
+  {
+    "mode": "dark",
+    "style": "glass",
+    "palette": "teal",
+    "contrasts": {
+      "heading": 9.29964665888749,
+      "label": 9.379515429746736,
+      "helper": 6.963259329718965,
+      "codePlaceholder": 8.839483056653513,
+      "pair": 14.171115982338716,
+      "scan": 10.882845312677837,
+      "more": 11.471666468767589,
+      "advanced": 11.011936380281714,
+      "history": 7.218166862749904,
+      "codeOutline": 3.732843582215333,
+      "enabledPair": 11.113365242217471
+    }
+  },
+  {
+    "mode": "dark",
+    "style": "glass",
+    "palette": "rose",
+    "contrasts": {
+      "heading": 10.350173321594314,
+      "label": 10.58167801696439,
+      "helper": 7.678418606422596,
+      "codePlaceholder": 9.658438698106295,
+      "pair": 15.734317214017535,
+      "scan": 11.546517780199105,
+      "more": 12.428775031471556,
+      "advanced": 12.469048052543803,
+      "history": 7.0788087909459865,
+      "codeOutline": 4.210516387051315,
+      "enabledPair": 9.1844634683527
+    }
+  },
+  {
+    "mode": "dark",
+    "style": "glass",
+    "palette": "slate",
+    "contrasts": {
+      "heading": 10.004946311547629,
+      "label": 10.158763648155913,
+      "helper": 7.070878211890703,
+      "codePlaceholder": 8.945093681377138,
+      "pair": 14.516779018120193,
+      "scan": 12.120404708154588,
+      "more": 11.30918963900497,
+      "advanced": 11.294359801654426,
+      "history": 6.301717093284805,
+      "codeOutline": 4.009804559222636,
+      "enabledPair": 11.126704645308076
+    }
+  },
+  {
+    "mode": "dark",
+    "style": "glass",
+    "palette": "lime",
+    "contrasts": {
+      "heading": 9.278290774086427,
+      "label": 9.323282083102447,
+      "helper": 6.800572771298412,
+      "codePlaceholder": 8.961855008891158,
+      "pair": 14.45378053146964,
+      "scan": 10.986570229982805,
+      "more": 11.317350211714773,
+      "advanced": 10.804350543064734,
+      "history": 7.061932222220691,
+      "codeOutline": 3.7025386436354966,
+      "enabledPair": 12.709266070086796
+    }
+  },
+  {
+    "mode": "dark",
+    "style": "glass",
+    "palette": "copper",
+    "contrasts": {
+      "heading": 9.503584487227545,
+      "label": 9.763189187911433,
+      "helper": 7.203282419752784,
+      "codePlaceholder": 8.967129903355813,
+      "pair": 14.457668296001279,
+      "scan": 11.228461587063636,
+      "more": 11.896264690900418,
+      "advanced": 11.521120900094099,
+      "history": 7.765850351408112,
+      "codeOutline": 3.8490833488982874,
+      "enabledPair": 10.777155191344281
+    }
+  }
+]

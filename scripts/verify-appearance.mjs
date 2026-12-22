@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import { once } from "node:events";
 import { createServer } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
+import { verifyJoinAppearance } from "./verify-join-appearance.mjs";
 
 const scratch = await mkdtemp(join(tmpdir(), "nearshare-theme-check-"));
 const pics = process.argv[2] ?? join(scratch, "screenshots");
@@ -89,6 +90,12 @@ try {
 
   await cdp("Runtime.enable");
   await cdp("Emulation.setEmulatedMedia",{features:[{name:"prefers-reduced-motion",value:"reduce"}]});
+  if (process.argv.includes("--join")) {
+    await viewport(360, 640);
+    await navigate(after.base + "/join", "Pair device");
+    await verifyJoinAppearance({ cdp, js, until, viewport, pics });
+    assert.deepEqual(errors, []);
+  } else {
   await viewport(360,640,true);
   const headers={Authorization:"Bearer "+after.token,"Content-Type":"application/json"};
   assert.equal((await fetch(after.base+"/api/admin/settings",{method:"POST",headers,body:JSON.stringify({approval:false})})).status,200);
@@ -167,6 +174,7 @@ try {
   await writeFile(join(pics,"tokens.json"), JSON.stringify(rows));
   assert.deepEqual(errors,[]);
   console.log("PASS: compact layout, five tabs and 48 palette screenshots in " + pics);
+  }
 } finally {
   socket?.close();
   for (const child of children) child.kill();

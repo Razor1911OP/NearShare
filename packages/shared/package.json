@@ -1,6 +1,6 @@
 {
   "name": "@nearshare/shared",
-  "version": "0.4.1-preview.3",
+  "version": "0.4.1-preview.4",
   "type": "module",
   "private": true,
   "exports": {

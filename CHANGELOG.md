@@ -4,6 +4,13 @@ Changes follow the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) form
 
 ## [Unreleased]
 
+## [0.4.1-preview.4]
+
+### Changed
+
+- Centered the Join card, clarified six-digit entry, added one QR scan action with alternate ways to join, and moved file history into Recent.
+- Added checks for five viewport sizes and rendered pairing contrast across all 12 palettes in both styles and color modes.
+
 ## [0.4.1-preview.3]
 
 ### Changed

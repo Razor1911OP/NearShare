@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { X } from "lucide-react";
+import { History, X } from "lucide-react";
 import { Toaster } from "@/components/ui/sonner";
 import { Action } from "@/components/ns/action";
 import { HistoryPanel } from "../history/history-panel";
@@ -29,9 +29,9 @@ export function ClientOpening({ hostChoice, error, restoreClient }: {
 
   return <TransportProvider restoreClient={restoreClient}>
     {live ? <><Workspace /><ConnectSheet /></> :
-      <main className="ambient-field min-h-dvh px-3 py-4 sm:px-6">
-        <div className="mx-auto max-w-[1100px]">
-          <header className="devices-opening-header flex items-center justify-between gap-4 pb-3">
+      <main className="ambient-field devices-entry min-h-dvh">
+        <div className={hostChoice ? "devices-entry-frame" : "devices-entry-frame devices-client"}>
+          <header className="devices-opening-header flex items-center justify-between gap-4">
             <div className="flex items-center gap-3">
               <BrandIcon size={36} className="rounded-xl" />
               <h1 className="text-lg font-semibold">Devices</h1>
@@ -39,14 +39,17 @@ export function ClientOpening({ hostChoice, error, restoreClient }: {
             <AppearanceButton />
           </header>
           {error && <p role="alert" className="mb-2 text-sm text-destructive">{error}</p>}
-          <div className={hostChoice ? "devices-choices" : "max-w-lg"}>
+          <div className={hostChoice ? "devices-choices" : undefined}>
             {hostChoice?.(pairing)}
             <ConnectSheet inline onBusy={setPairing} />
           </div>
-          <Action className="min-h-12" variant="quiet" onClick={() => {
-            setHistoryOpen(true);
-            historyDialog.current?.showModal();
-          }}>View file history</Action>
+          <section className="devices-recent" aria-labelledby="recent-title">
+            <h2 id="recent-title" className="text-sm font-semibold">Recent</h2>
+            <Action className="min-h-12" variant="ghost" onClick={() => {
+              setHistoryOpen(true);
+              historyDialog.current?.showModal();
+            }}><History size={16} aria-hidden /> View file history</Action>
+          </section>
         </div>
         <dialog ref={historyDialog} className="appearance-dialog" aria-label="File history" onClose={() => setHistoryOpen(false)}>
           <form method="dialog" className="mb-2 flex justify-end">
