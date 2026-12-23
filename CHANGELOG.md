@@ -4,6 +4,19 @@ Changes follow the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) form
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-23
+
+### Added
+
+- Windows hosting controls, invitations, approvals and device management on the Devices tab.
+- A separate opt-in APK for testing Android Wi-Fi and hotspot hosting, with foreground service controls and exports to the inbox folder you choose. The standard APK stays client-only.
+- Live transfer speed, ETA and interruption states, remembered device names and optional cleanup of managed partial transfers.
+- Palette-aware backgrounds and motion controls for Material and Glass.
+
+### Changed
+
+- Transfer and storage screens share the same progress meters, show low-storage states and group completed files.
+
 ## [0.4.1-preview.7]
 
 ### Added

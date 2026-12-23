@@ -4,9 +4,9 @@
 
 Share files, folders, clipboard text and notes between devices on your local network.
 
-[![GitHub prerelease](https://img.shields.io/github/v/release/Razor1911OP/NearShare?include_prereleases)](https://github.com/Razor1911OP/NearShare/releases) [![Release downloads](https://img.shields.io/github/downloads/Razor1911OP/NearShare/total)](https://github.com/Razor1911OP/NearShare/releases) [![Open issues](https://img.shields.io/github/issues/Razor1911OP/NearShare)](https://github.com/Razor1911OP/NearShare/issues)
+[![GitHub release](https://img.shields.io/github/v/release/Razor1911OP/NearShare)](https://github.com/Razor1911OP/NearShare/releases) [![Release downloads](https://img.shields.io/github/downloads/Razor1911OP/NearShare/total)](https://github.com/Razor1911OP/NearShare/releases) [![Open issues](https://img.shields.io/github/issues/Razor1911OP/NearShare)](https://github.com/Razor1911OP/NearShare/issues)
 
-**[Get NearShare 0.4.0 for Windows or Android](https://github.com/Razor1911OP/NearShare/releases/tag/v0.4.0).**
+**[Get NearShare 0.5.0 for Windows or Android](https://github.com/Razor1911OP/NearShare/releases/tag/v0.5.0).**
 
 [Quick start](#quick-start) · [Platform support](#platform-support) · [How it works](#how-it-works) · [Transfer modes](#transfer-modes) · [Security](#security-and-privacy) · [Troubleshooting](#troubleshooting) · [Development](#development) · [Project status](#project-status)
 
@@ -16,14 +16,12 @@ Share files, folders, clipboard text and notes between devices on your local net
 
 ## Quick start
 
-The following steps describe the current source and local preview. The download above is the published 0.4.0 release and uses the earlier Windows layout.
-
 1. Open NearShare on Windows. On **Devices**, select **Start hosting**. The pairing code, QR code, port and LAN address appear on the same page.
 2. Connect the other device to the same network. On Android, the opening page shows **Join**. You can also open the displayed LAN address in a phone browser.
 3. Scan the QR code or enter the six digits and confirm. Approve the device on Windows. The new client appears in **Devices**.
 4. Open **Send**, pick a file or folder, choose the recipient and send. The transfer card shows progress. Open **Inbox** on the receiving device to find the completed transfer.
 
-The Windows installer is unsigned. The Android release asset is debug-signed. See the [release notes](docs/release-0.4.0.md) and the [current preview verification](docs/verification-0.4.1-preview.7.md).
+The Windows installer is unsigned. Both Android APKs are debug-signed. The standard APK is for joining a host. Use the separately labeled opt-in APK to test Android hosting. [0.5.0 release notes](docs/release-0.5.0.md)
 
 ## Platform support
 
@@ -36,7 +34,7 @@ The Windows installer is unsigned. The Android release asset is debug-signed. Se
 | Background transfers | Tray keeps the host running | Foreground with resume | Long uploads use a foreground service. Screen-off upload verified on emulator | Device verification pending |
 | Share intake and camera | Live QR on compatible Windows builds | Live QR in secure contexts. QR image picking over LAN HTTP | Share intake and live camera preview verified on emulator | Device verification pending |
 
-Windows can run the host and serve the browser UI. The browser opened from another device joins an existing host. In this table, verification predates the new Devices layout unless the current preview report lists a fresh check. Android reports refer to the emulator unless a physical device is specified.
+Windows can run the host and serve the browser UI. A browser opened from another device joins an existing host. The table describes the standard APK. Android verification refers to the emulator unless a physical device is specified.
 
 ## How it works
 
@@ -153,11 +151,11 @@ The [CI workflow](.github/workflows/check.yml) runs type checks, protocol and hi
 | Windows installer | NSIS package and unpacked app verified. Production signing and elevated install/upgrade/firewall checks are pending. |
 | Android | Debug APK and emulator transfers verified. Physical-phone QR capture, hotspot, TalkBack, frame timing and multi-GiB transfer checks are pending. |
 | Hosting and reconnection | Windows and the standalone Fastify host are available. Android includes the native Wi-Fi and hotspot host, and the Host card stays gated in the normal APK while physical-device conformance is pending. The [Android test build](docs/android-hosting.md) can exercise the Devices workflow. |
-
-The optional Heroic device-name pack uses original names. NearShare has no affiliation with any entertainment company.
 | macOS, Linux and iOS | Packaging or native project configuration is present. Installation and device verification are pending. |
 
-[Verification for the 0.4 series](docs/verification-0.4.0-preview.5.md) · [Release history](CHANGELOG.md)
+The optional Heroic device-name pack uses original names. NearShare has no affiliation with any entertainment company.
+
+[0.5.0 release notes and verification](docs/release-0.5.0.md) · [Release history](CHANGELOG.md)
 
 ## Contributing and license
 

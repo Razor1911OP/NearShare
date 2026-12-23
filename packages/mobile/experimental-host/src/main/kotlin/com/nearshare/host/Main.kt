@@ -247,7 +247,7 @@ private fun startLoopbackHost(port: Int, inbox: Path, ttl: Long, failureLimit: I
             }
             get("/api/health") {
                 call.respondText(
-                    """{"ok":true,"version":"0.4.1-preview.7","port":$port,"time":"${Instant.now()}"}""",
+                    """{"ok":true,"version":"0.5.0","port":$port,"time":"${Instant.now()}"}""",
                     ContentType.Application.Json,
                 )
             }
