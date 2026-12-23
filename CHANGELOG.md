@@ -4,6 +4,18 @@ Changes follow the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) form
 
 ## [Unreleased]
 
+## [0.4.1-preview.5]
+
+### Added
+
+- Added authenticated WebSocket presence, resumable Direct and Private transfers, and history to the Kotlin hosting candidate.
+- Added an Android debug foreground service with a Stop action and an isolated provider that reuses the Windows host's OPAQUE implementation. Android continues to open as a client.
+
+### Fixed
+
+- Revoking a candidate client now also invalidates its cached Private approval.
+- Candidate notes send a delivery receipt to the sender and deliver the note to the recipient.
+
 ## [0.4.1-preview.4]
 
 ### Changed

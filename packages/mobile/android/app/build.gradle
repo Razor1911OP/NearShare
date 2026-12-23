@@ -1,5 +1,23 @@
 apply plugin: 'com.android.application'
 
+def hostAssets = layout.buildDirectory.dir('generated/nearshareHostAssets')
+def mobileDir = rootProject.projectDir.parentFile
+def workspace = mobileDir.parentFile.parentFile
+def bundleDebugHostOpaque = tasks.register('bundleDebugHostOpaque', Exec) {
+    def bundle = hostAssets.map { it.file('host-opaque.nearsharejs') }
+    inputs.files(
+        new File(mobileDir, 'build-host-opaque.mjs'),
+        new File(mobileDir, 'host-opaque.mjs'),
+        new File(mobileDir, 'host-opaque-globals.mjs'),
+        new File(workspace, 'packages/shared/private-pairing.mjs'),
+        new File(workspace, 'packages/shared/private-pairing-server.mjs'),
+        new File(workspace, 'pnpm-lock.yaml')
+    )
+    outputs.file(bundle)
+    workingDir mobileDir
+    commandLine 'node', 'build-host-opaque.mjs', bundle.get().asFile.absolutePath
+}
+
 android {
     namespace = "com.nearshare.mobile"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -7,8 +25,8 @@ android {
         applicationId "com.nearshare.mobile"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 13
-        versionName "0.4.1-preview.4"
+        versionCode 14
+        versionName "0.4.1-preview.5"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -22,8 +40,13 @@ android {
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
     }
+    sourceSets.debug.assets.srcDir(hostAssets)
+    androidResources.noCompress += 'nearsharejs'
 }
 
+tasks.configureEach {
+    if (name == 'mergeDebugAssets') dependsOn(bundleDebugHostOpaque)
+}
 repositories {
     flatDir{
         dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'
@@ -31,6 +54,8 @@ repositories {
 }
 
 dependencies {
+    debugImplementation project(':host-engine')
+    debugImplementation 'androidx.javascriptengine:javascriptengine:1.1.1'
     implementation fileTree(include: ['*.jar'], dir: 'libs')
     implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"

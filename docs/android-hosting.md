@@ -1,19 +1,22 @@
 # Android hosting
 
-The APK opens as a client. The candidate engine lives in a separate JVM project and has no Android service, Capacitor registration, or production entry point.
+The APK opens as a client. The debug APK includes a Kotlin host reachable only on loopback, started from Android instrumentation. The Host card remains hidden while device conformance is pending.
 
 | Phase | Status |
 | --- | --- |
 | A · Wire contract | The existing [protocol](protocol-v2.md) documents the reference wire format. A lifecycle adapter now runs the HTTP and WebSocket suite and large-transfer runner against candidate engines. Fastify still runs the on-disk migration checks. |
-| B · Kotlin engine | The isolated Ktor fixture listens on loopback. Health, local admin authorization, Standard pairing, approvals, expiry, backoff and token revocation are implemented. The private chunk store persists acknowledged offsets, including offsets beyond 2 GiB, and verifies complete files. Host upload, history and download routes, WebSocket presence, QR, Direct, Private, SAF, and revocable remembered devices remain open. |
-| C · Android service | Pending. Use Android's foreground-service rules for a user-started host. Define shutdown separately for the in-app or notification Stop action, recents dismissal, and system Stop. Keep transfer checkpoints recoverable after a process termination. Exercise local Wi-Fi and hotspot routing, notification permission, wake and Wi-Fi locks, battery restrictions, and background approval on a handset. |
-| D · Devices integration | Pending. Enable the native Host card only after on-device conformance and the physical-device acceptance checks below. |
+| B · Kotlin engine | The Ktor fixture provides health, local admin authorization, QR, expiring invitations, approvals, revocation, authenticated WebSocket presence, Direct ranges and Private HTTP and WebSocket records. The store verifies completed files and recovers acknowledged ranges and history after restart. The loopback JVM runner verifies the existing wire protocol. |
+| C · Android service | The debug service starts a loopback listener from a foreground Activity. It offers a Stop notification action, requests shutdown on recents dismissal or service timeout, and takes CPU and Wi-Fi locks during active transfers. Android Private hosting uses a WebView-backed isolated OPAQUE provider. Instrumentation covers foreground startup in both modes and the service Stop action. |
+| D · Devices integration | Pending. LAN listening, advertising, local admin bridging, the Android inbox folder, remembered-device storage, and physical-device verification are needed for user-facing hosting. |
 
 ## Isolated dependencies
 
 - Kotlin Gradle plugin **2.3.21** compiles the JVM prototype using JDK 21. This matches the Kotlin runtime used by the selected Ktor release. [Kotlin Gradle compatibility](https://kotlinlang.org/docs/gradle-configure-project.html)
-- Ktor CIO **3.6.3** supplies the maintained embeddable HTTP engine and a path to WebSocket support. NanoHTTPD's latest tagged release is 2.3.1. [Ktor server engines](https://ktor.io/docs/server-engines.html) · [Ktor release](https://github.com/ktorio/ktor/releases/tag/3.6.3) · [NanoHTTPD releases](https://github.com/NanoHttpd/nanohttpd/releases)
+- Ktor CIO and Ktor Server WebSockets **3.6.3** provide the HTTP listener and authenticated events. [Ktor release](https://github.com/ktorio/ktor/releases/tag/3.6.3)
 - Kotlinx Serialization JSON **1.11.0** handles bounded fixture JSON. Kotlin Test uses the plugin version to test pairing and saved ranges. These dependencies belong to the isolated Gradle build.
+- Google Tink **1.24.0** handles the existing XChaCha20-Poly1305 and HKDF protocol operations in Kotlin. ZXing Core **3.5.4** renders pairing QR codes. [Tink release](https://github.com/tink-crypto/tink-java/releases/tag/v1.24.0) · [ZXing release](https://github.com/zxing/zxing/releases/tag/zxing-3.5.4)
+- AndroidX JavaScriptEngine **1.1.1** isolates the existing `@serenity-kit/opaque` WebAssembly library from the app. The Kotlin host performs encrypted transfers directly. The Android debug provider requires API 26 and a WebView with WebAssembly, named data and promise support. [AndroidX release](https://developer.android.com/jetpack/androidx/releases/javascriptengine) · [JavaScript and WebAssembly on Android](https://developer.android.com/develop/ui/views/layout/webapps/jsengine)
+- esbuild **0.28.2** bundles the shared OPAQUE server code into a debug Android asset. [esbuild release](https://github.com/evanw/esbuild/releases/tag/v0.28.2)
 
 Android system Stop can terminate an app without callbacks. Android 15 and newer also time-limit background `dataSync` foreground services for apps targeting API 35 or newer. The on-device implementation must choose its service type against that contract and retain saved transfer state. Android 17 local network permission applies when targeting API 37 or newer. [Active apps Stop](https://developer.android.com/develop/background-work/services/fgs/handle-user-stopping) · [Foreground-service timeout](https://developer.android.com/develop/background-work/services/fgs/timeout) · [Local network permission](https://developer.android.com/privacy-and-security/local-network-permission)
 
@@ -24,9 +27,13 @@ Android system Stop can terminate an app without callbacks. Android 15 and newer
 node scripts/verify-kotlin-host.mjs
 $env:NEARSHARE_CONFORMANCE_ADAPTER = 'scripts/kotlin-host-adapter.mjs'
 node --test --test-timeout=15000 scripts/nearshare-roles.test.mjs
+node scripts/verify-large-transfer.mjs --host-device --direct --private
+node --test scripts/android-opaque.test.mjs
+pnpm mobile:sync android
+.\packages\mobile\android\gradlew.bat -p packages/mobile/android :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
 ```
 
-Use JDK 21 for the candidate. The final command is expected to fail until the complete engine is implemented. The JVM adapter operates only on temporary local fixtures. A device adapter will need to start and stop a disposable Android host through an isolated test entry point and forward its admin connection to loopback.
+Use JDK 21 for the candidate. The JVM adapter operates on temporary local fixtures. Four Fastify-specific tests cover the reference engine's on-disk migration, finalization and settings checks. Run `:app:connectedDebugAndroidTest` with a device selected to exercise the local service. A LAN conformance adapter still needs an isolated Android test entry point and a route to the local admin listener.
 
 ## Gate for showing Host on Android
 

@@ -1,4 +1,6 @@
 include ':app'
+include ':host-engine'
+project(':host-engine').projectDir = new File(settingsDir, '../experimental-host')
 include ':capacitor-cordova-android-plugins'
 project(':capacitor-cordova-android-plugins').projectDir = new File('./capacitor-cordova-android-plugins/')
 
