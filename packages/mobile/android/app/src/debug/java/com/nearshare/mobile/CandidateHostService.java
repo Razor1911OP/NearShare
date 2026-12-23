@@ -16,27 +16,37 @@ import android.os.PowerManager;
 import androidx.annotation.RequiresApi;
 import com.nearshare.host.MainKt;
 import com.nearshare.host.RunningHost;
+import com.nearshare.host.HostInbox;
 import java.io.File;
+import java.io.IOException;
 import java.net.InetAddress;
 import java.net.ServerSocket;
-import java.util.concurrent.ExecutorService;
+import java.nio.file.Path;
+import java.util.Map;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import android.os.SystemClock;
 
-/** Loopback instrumentation service. No export, deep link, or UI starts it. */
+/** Instrumented hosting canary. The Android Devices card has no entry point to this service. */
 public final class CandidateHostService extends Service {
     static final String STOP = "com.nearshare.mobile.STOP_CANDIDATE_HOST";
     static final String PRIVATE = "com.nearshare.mobile.CANDIDATE_PRIVATE";
+    static final String LAN = "com.nearshare.mobile.CANDIDATE_LAN";
+    static final String ALLOW_LOOPBACK_FIXTURE = "com.nearshare.mobile.CANDIDATE_LOOPBACK_FIXTURE";
     private static final int NOTICE = 1088;
     private static final String CHANNEL = "nearshare-candidate-host";
-    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor();
     private final Handler main = new Handler(Looper.getMainLooper());
     private boolean starting;
     private volatile boolean closing;
     private volatile RunningHost engine;
     private PowerManager.WakeLock cpu;
     private WifiManager.WifiLock wifi;
+    private long activeUntil;
     // The test process uses this service in the same application process.
     static volatile String localUrl;
+    static volatile RunningHost instrumentedHost;
 
     @Override public IBinder onBind(Intent intent) { return null; }
 
@@ -47,15 +57,17 @@ public final class CandidateHostService extends Service {
         }
         if (!starting && engine == null && !closing) {
             starting = true;
-            foreground();
+            boolean lan = intent.getBooleanExtra(LAN, false);
+            foreground(lan);
             boolean privateMode = intent.getBooleanExtra(PRIVATE, false);
-            worker.execute(() -> startOnWorker(privateMode));
+            boolean fixture = intent.getBooleanExtra(ALLOW_LOOPBACK_FIXTURE, false);
+            worker.execute(() -> startOnWorker(privateMode, lan, fixture));
         }
         return START_NOT_STICKY;
     }
 
     @RequiresApi(26)
-    private void foreground() {
+    private void foreground(boolean lan) {
         NotificationManager manager = getSystemService(NotificationManager.class);
         manager.createNotificationChannel(new NotificationChannel(CHANNEL, "NearShare hosting test", NotificationManager.IMPORTANCE_LOW));
         Intent stop = new Intent(this, CandidateHostService.class).setAction(STOP);
@@ -63,7 +75,7 @@ public final class CandidateHostService extends Service {
         Notification notice = new Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_upload)
             .setContentTitle("NearShare hosting test")
-            .setContentText("Loopback only")
+            .setContentText(lan ? "Available on the local Wi-Fi or hotspot" : "Loopback only")
             .setOngoing(true)
             .addAction(new Notification.Action.Builder(null, "Stop hosting", action).build())
             .build();
@@ -72,14 +84,14 @@ public final class CandidateHostService extends Service {
     }
 
     @RequiresApi(26)
-    private void startOnWorker(boolean privateMode) {
+    private void startOnWorker(boolean privateMode, boolean lan, boolean fixture) {
         try {
             int port;
             try (ServerSocket allocation = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
                 port = allocation.getLocalPort();
             }
             File inbox = new File(getNoBackupFilesDir(), "hosting-instrumentation");
-            RunningHost result = privateMode
+            RunningHost result = lan ? startLan(privateMode, fixture) : privateMode
                 ? MainKt.startPrivateLoopbackHost(port, inbox.toPath(), new AndroidOpaqueProvider(this))
                 : MainKt.startLoopbackHost(port, inbox.toPath());
             if (closing) { result.close(); return; }
@@ -88,6 +100,7 @@ public final class CandidateHostService extends Service {
                 starting = false;
                 if (closing) return;
                 localUrl = result.getUrl();
+                instrumentedHost = result;
                 monitor.run();
             });
         } catch (Exception error) {
@@ -96,11 +109,40 @@ public final class CandidateHostService extends Service {
         }
     }
 
+    @RequiresApi(26)
+    private RunningHost startLan(boolean privateMode, boolean fixture) throws Exception {
+        var adapters = CandidateLan.adapters(this);
+        if (adapters.isEmpty()) throw new IOException("Connect Wi-Fi or enable the device hotspot.");
+        var addresses = new java.util.ArrayList<com.nearshare.host.LanAddress>();
+        for (var adapter : adapters) addresses.add(adapter.address());
+        int port = CandidateLan.availablePort(addresses);
+        var inbox = NearShareInboxStorage.forHost(this);
+        String name = ("NearShare · " + Build.MODEL).replaceAll("[\\r\\n]", " ");
+        RunningHost result = MainKt.startLanHost(port, new File(getNoBackupFilesDir(), "host-inbox").toPath(),
+            addresses, name, path -> {
+                try { return getAssets().open("public/" + path); }
+                catch (IOException missing) { return null; }
+            }, new HostInbox() {
+                @Override public void prepare(String id, Map<String, Long> files, long remaining) throws Exception {
+                    inbox.begin(id, files, remaining, false);
+                }
+                @Override public void publish(String id, String path, Path source, String sha256) throws Exception {
+                    inbox.publish(id, path, source.toFile(), sha256);
+                }
+                @Override public void finish(String id) { inbox.end(id); }
+            }, privateMode ? new AndroidOpaqueProvider(this) : null, fixture);
+        worker.scheduleWithFixedDelay(() -> {
+            if (!closing) CandidateLan.advertise(adapters, name, result.getPort());
+        }, 0, 5, TimeUnit.SECONDS);
+        return result;
+    }
+
     private final Runnable monitor = new Runnable() {
         @Override public void run() {
             if (closing) return;
             RunningHost current = engine;
-            if (current != null && current.hasActiveTransfers()) holdLocks();
+            if (current != null && current.hasActiveTransfers()) activeUntil = SystemClock.elapsedRealtime() + 10_000;
+            if (SystemClock.elapsedRealtime() < activeUntil) holdLocks();
             else releaseLocks();
             main.postDelayed(this, 500);
         }
@@ -136,6 +178,7 @@ public final class CandidateHostService extends Service {
     @Override public void onDestroy() {
         closing = true;
         localUrl = null;
+        instrumentedHost = null;
         main.removeCallbacksAndMessages(null);
         releaseLocks();
         stopForeground(STOP_FOREGROUND_REMOVE);

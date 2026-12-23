@@ -17,6 +17,7 @@ internal class Pairing(
     private val allowLoopbackFixture: Boolean = false,
     private val opaque: OpaqueProvider? = null,
     initialPrivate: Boolean = false,
+    private val ownAddresses: Set<String> = emptySet(),
 ) {
     data class Device(val id: String, val name: String)
     data class Invitation(val code: String, val expiresAt: Long)
@@ -100,7 +101,7 @@ internal class Pairing(
     }
 
     private fun guard(device: Device, ip: String, time: Long): Result? {
-        if (device.id == instance || (!allowLoopbackFixture && (ip.startsWith("127.") || ip == "::1"))) {
+        if (device.id == instance || (!allowLoopbackFixture && (ip.startsWith("127.") || ip == "::1" || ip in ownAddresses))) {
             record("self-pair-rejected", device.id)
             return Result(403, "This device is the host. Join from another device.")
         }

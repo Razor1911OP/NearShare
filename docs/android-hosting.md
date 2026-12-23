@@ -1,13 +1,13 @@
 # Android hosting
 
-The APK opens as a client. The debug APK includes a Kotlin host reachable only on loopback, started from Android instrumentation. The Host card remains hidden while device conformance is pending.
+The APK opens as a client. Android instrumentation can start the debug Kotlin host on IPv4 Wi-Fi or hotspot interfaces. Administration stays on loopback. The Host card remains hidden while physical-device conformance is pending.
 
 | Phase | Status |
 | --- | --- |
 | A · Wire contract | The existing [protocol](protocol-v2.md) documents the reference wire format. A lifecycle adapter now runs the HTTP and WebSocket suite and large-transfer runner against candidate engines. Fastify still runs the on-disk migration checks. |
 | B · Kotlin engine | The Ktor fixture provides health, local admin authorization, QR, expiring invitations, approvals, revocation, authenticated WebSocket presence, Direct ranges and Private HTTP and WebSocket records. The store verifies completed files and recovers acknowledged ranges and history after restart. The loopback JVM runner verifies the existing wire protocol. |
-| C · Android service | The debug service starts a loopback listener from a foreground Activity. It offers a Stop notification action, requests shutdown on recents dismissal or service timeout, and takes CPU and Wi-Fi locks during active transfers. Android Private hosting uses a WebView-backed isolated OPAQUE provider. Instrumentation covers foreground startup in both modes and the service Stop action. |
-| D · Devices integration | Pending. LAN listening, advertising, local admin bridging, the Android inbox folder, remembered-device storage, and physical-device verification are needed for user-facing hosting. |
+| C · Android service | The debug service binds the selected local Wi-Fi and hotspot IPv4 adapters plus loopback. It serves the static Join app, advertises its bound port, and offers a foreground notification with Stop. CPU and Wi-Fi locks cover active transfer work. Private pairing uses a WebView-backed isolated OPAQUE provider. |
+| D · Inbox and Devices | The Android picker retains read/write access to the chosen folder. Hosting stages resumable files in app storage and publishes a second verified copy to the transfer's pinned folder. Physical hotspot testing, the public Android Host card and remembered devices remain pending. |
 
 ## Isolated dependencies
 
@@ -33,7 +33,11 @@ pnpm mobile:sync android
 .\packages\mobile\android\gradlew.bat -p packages/mobile/android :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
 ```
 
-Use JDK 21 for the candidate. The JVM adapter operates on temporary local fixtures. Four Fastify-specific tests cover the reference engine's on-disk migration, finalization and settings checks. Run `:app:connectedDebugAndroidTest` with a device selected to exercise the local service. A LAN conformance adapter still needs an isolated Android test entry point and a route to the local admin listener.
+Use JDK 21 for the candidate. The JVM adapter operates on temporary local fixtures. Four Fastify-specific tests cover the reference engine's on-disk migration, finalization and settings checks. Run `:app:connectedDebugAndroidTest` with the intended test device selected to exercise the service.
+
+The Android LAN test checks separate listeners, loopback-only administration, the Join export and self-pairing protection. With both debug APKs installed, `node scripts/verify-android-host.mjs <serial> --screen-off` uses ADB for local admin and connects for the transfer over the phone's advertised network address. Start with Wi-Fi or Android's system hotspot already enabled. The default export is `/sdcard/Download/NearShare`. Pass `--inbox=/sdcard/Documents/YourFolder` for a folder chosen in Android Storage. The test creates a named fixture and leaves its verified copy available in the selected folder. Changing networks requires restarting the debug host.
+
+For an isolated Android emulator, `node scripts/verify-android-folder.mjs emulator-5574 NearSharePreview6` exercises the system folder picker and checks that the selection survives relaunch. The transfer script accepts `--emulator-forward` on an emulator, using an ADB tunnel for the transfer path. An emulator-forward result does not qualify as Wi-Fi or hotspot verification.
 
 ## Gate for showing Host on Android
 

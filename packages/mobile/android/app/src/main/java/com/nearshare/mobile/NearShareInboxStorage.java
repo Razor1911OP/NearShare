@@ -49,32 +49,48 @@ public final class NearShareInboxStorage extends Plugin {
     private static final String DOWNLOADS = "downloads";
     private static final int READ = Intent.FLAG_GRANT_READ_URI_PERMISSION;
     private static final int WRITE = Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
-    private final ExecutorService io = Executors.newSingleThreadExecutor();
-    private final Set<String> incoming = new HashSet<>();
+    private static final ExecutorService io = Executors.newSingleThreadExecutor();
+    private static final Set<String> incoming = new HashSet<>();
     private SharedPreferences preferences;
-    private boolean choosing;
+    private Context app;
+    private static boolean choosing;
 
-    @Override public void load() {
-        preferences = getContext().getSharedPreferences("nearshare-inbox-storage", Context.MODE_PRIVATE);
+    @Override public void load() { initialize(getContext()); }
+
+    static NearShareInboxStorage forHost(Context context) {
+        NearShareInboxStorage storage = new NearShareInboxStorage();
+        storage.initialize(context);
+        return storage;
+    }
+
+    private void initialize(Context context) {
+        app = context.getApplicationContext();
+        preferences = app.getSharedPreferences("nearshare-inbox-storage", Context.MODE_PRIVATE);
         if (!preferences.contains("location")) {
             boolean fresh = false;
             try {
-                var installed = getContext().getPackageManager().getPackageInfo(getContext().getPackageName(), 0);
+                var installed = app.getPackageManager().getPackageInfo(app.getPackageName(), 0);
                 fresh = installed.firstInstallTime == installed.lastUpdateTime;
             } catch (Exception ignored) {}
             preferences.edit().putString("location", fresh && Build.VERSION.SDK_INT >= 29 ? DOWNLOADS : PRIVATE).apply();
         }
     }
 
-    private ContentResolver resolver() { return getContext().getContentResolver(); }
+    private ContentResolver resolver() { return app.getContentResolver(); }
     private String location() { return preferences.getString("location", PRIVATE); }
 
-    synchronized void begin(String id, Map<String, Long> files, long stagingBytes, boolean legacy) throws IOException {
+    void begin(String id, Map<String, Long> files, long stagingBytes, boolean legacy) throws IOException {
+        synchronized (NearShareInboxStorage.class) {
+            prepare(id, files, stagingBytes, legacy);
+        }
+    }
+
+    private void prepare(String id, Map<String, Long> files, long stagingBytes, boolean legacy) throws IOException {
         if (choosing) throw new IOException("Finish choosing the inbox folder, then try the transfer again.");
         if (incoming.contains(id)) throw new IOException("This transfer is already using the inbox.");
         String key = "transfer:" + id;
         String target = preferences.getString(key, legacy ? PRIVATE : location());
-        File privateFolder = getContext().getFilesDir();
+        File privateFolder = app.getFilesDir();
         long privateSpace = privateFolder.getUsableSpace();
         if (stagingBytes > privateSpace) throw new IOException("Free up space for the verified app inbox copy.");
         if (!PRIVATE.equals(target)) {
@@ -105,7 +121,7 @@ public final class NearShareInboxStorage extends Plugin {
         incoming.add(id);
     }
 
-    synchronized void end(String id) { incoming.remove(id); }
+    void end(String id) { synchronized (NearShareInboxStorage.class) { incoming.remove(id); } }
 
     private boolean writable(Uri tree) {
         return persistedFlags(tree) == (READ | WRITE);
@@ -122,14 +138,14 @@ public final class NearShareInboxStorage extends Plugin {
 
     private File volumePath(String target) {
         try {
-            if (PRIVATE.equals(target)) return getContext().getFilesDir();
+            if (PRIVATE.equals(target)) return app.getFilesDir();
             if (DOWNLOADS.equals(target)) return Environment.getExternalStorageDirectory();
             Uri tree = Uri.parse(target);
             if ("com.android.externalstorage.documents".equals(tree.getAuthority())) {
                 String id = DocumentsContract.getTreeDocumentId(tree).split(":", 2)[0];
                 if ("primary".equalsIgnoreCase(id)) return Environment.getExternalStorageDirectory();
                 if (Build.VERSION.SDK_INT >= 30) {
-                    StorageManager volumes = getContext().getSystemService(StorageManager.class);
+                    StorageManager volumes = app.getSystemService(StorageManager.class);
                     for (StorageVolume volume : volumes.getStorageVolumes()) {
                         if (id.equalsIgnoreCase(volume.getUuid())) return volume.getDirectory();
                     }
@@ -146,13 +162,13 @@ public final class NearShareInboxStorage extends Plugin {
     }
 
     private boolean sharesPrivateVolume(File volume) {
-        File privateFolder = getContext().getFilesDir();
+        File privateFolder = app.getFilesDir();
         try {
             if (Os.stat(volume.getPath()).st_dev == Os.stat(privateFolder.getPath()).st_dev) return true;
         } catch (ErrnoException ignored) {}
         try {
             if (Build.VERSION.SDK_INT >= 26) {
-                StorageManager volumes = getContext().getSystemService(StorageManager.class);
+                StorageManager volumes = app.getSystemService(StorageManager.class);
                 if (volumes.getUuidForPath(privateFolder).equals(volumes.getUuidForPath(volume))) return true;
             }
         } catch (RuntimeException | IOException ignored) {}
@@ -285,14 +301,14 @@ public final class NearShareInboxStorage extends Plugin {
         result.put("canChange", true);
         result.put("canOpen", downloads);
         result.put("canAsk", false);
-        synchronized(this) { result.put("busy", choosing || !incoming.isEmpty()); }
+        synchronized (NearShareInboxStorage.class) { result.put("busy", choosing || !incoming.isEmpty()); }
         return result;
     }
 
     @PluginMethod public void configure(PluginCall call) {
         String operation = call.getString("operation", "");
         if ("change".equals(operation)) {
-            synchronized(this) {
+            synchronized (NearShareInboxStorage.class) {
                 if (!incoming.isEmpty() || choosing) { call.reject("Wait for active transfers to finish before changing storage."); return; }
                 choosing = true;
             }
@@ -305,7 +321,7 @@ public final class NearShareInboxStorage extends Plugin {
                 }
                 startActivityForResult(call, picker, "folderChosen");
             } catch (RuntimeException error) {
-                synchronized (this) { choosing = false; }
+                synchronized (NearShareInboxStorage.class) { choosing = false; }
                 String message = error instanceof ActivityNotFoundException ? "The Android folder picker is unavailable." : "Could not open the Android folder picker.";
                 call.reject(message, error);
             }
@@ -316,7 +332,7 @@ public final class NearShareInboxStorage extends Plugin {
                 switch (operation) {
                     case "status": break;
                     case "reset":
-                        synchronized(this) {
+                        synchronized (NearShareInboxStorage.class) {
                             if (choosing || !incoming.isEmpty()) throw new IOException("Wait for active transfers to finish before changing storage.");
                             if (!preferences.edit().putString("location", Build.VERSION.SDK_INT >= 29 ? DOWNLOADS : PRIVATE).commit()) {
                                 throw new IOException("Could not save the inbox location.");
@@ -335,7 +351,7 @@ public final class NearShareInboxStorage extends Plugin {
     }
 
     @ActivityCallback private void folderChosen(PluginCall call, ActivityResult result) {
-        if (call == null) { synchronized(this) { choosing = false; } return; }
+        if (call == null) { synchronized (NearShareInboxStorage.class) { choosing = false; } return; }
         io.execute(() -> {
             try {
                 Intent data = result.getData();
@@ -367,10 +383,10 @@ public final class NearShareInboxStorage extends Plugin {
                         throw error;
                     }
                 }
-                synchronized(this) { choosing = false; }
+                synchronized (NearShareInboxStorage.class) { choosing = false; }
                 call.resolve(status());
             } catch (Exception error) {
-                synchronized(this) { choosing = false; }
+                synchronized (NearShareInboxStorage.class) { choosing = false; }
                 call.reject(error.getMessage(), error);
             }
         });

@@ -9,12 +9,14 @@ import io.ktor.server.application.call
 import io.ktor.server.application.install
 import io.ktor.server.cio.CIO
 import io.ktor.server.engine.embeddedServer
+import io.ktor.server.engine.EngineConnectorBuilder
 import io.ktor.server.request.receiveChannel
 import io.ktor.server.request.path
 import io.ktor.server.request.uri
 import io.ktor.server.response.respondText
 import io.ktor.server.response.header
 import io.ktor.server.response.respondRedirect
+import io.ktor.server.response.respondOutputStream
 import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
@@ -46,6 +48,12 @@ import java.util.concurrent.atomic.AtomicInteger
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
 import java.net.URLEncoder
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.URLConnection
+import java.io.InputStream
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 
 fun main() {
     val port = requireNotNull(System.getenv("NEARSHARE_EXPERIMENTAL_PORT")?.toIntOrNull())
@@ -60,19 +68,35 @@ fun main() {
             FixtureOpaque(requireNotNull(System.getenv("NEARSHARE_KOTLIN_OPAQUE_NODE")), Paths.get(it))
         },
         initialPrivate = System.getenv("NEARSHARE_TEST_PRIVATE_PAIRING") == "1",
+        lan = if (testMode) System.getenv("NEARSHARE_TEST_LAN_IP")?.let { listOf(LanAddress("Test LAN", it)) }.orEmpty() else emptyList(),
     )
     Runtime.getRuntime().addShutdownHook(Thread { host.close() })
     Files.write(readyFile, (host.url + "/#admin=" + host.admin).toByteArray(), StandardOpenOption.CREATE_NEW)
     CountDownLatch(1).await()
 }
 
-class RunningHost internal constructor(val url: String, val admin: String, private val activity: AtomicInteger,
+class RunningHost internal constructor(val url: String, val admin: String, val lanUrl: String, val port: Int,
+                                      private val activity: AtomicInteger,
                                       private val stop: () -> Unit) : AutoCloseable {
     fun hasActiveTransfers() = activity.get() > 0
     override fun close() = stop()
 }
 
-/** Debug entry point. A LAN listener must wait for on-device conformance. */
+data class LanAddress(val adapter: String, val ip: String)
+
+fun interface HostAssets {
+    fun open(path: String): InputStream?
+}
+
+fun startLanHost(port: Int, inbox: Path, addresses: List<LanAddress>, name: String, assets: HostAssets,
+                 destination: HostInbox, provider: OpaqueProvider?, allowLoopbackFixture: Boolean): RunningHost = try {
+    require(addresses.isNotEmpty())
+    startLoopbackHost(port, inbox, 120_000, 5, allowLoopbackFixture, provider, provider != null, addresses, name, assets, destination)
+} catch (failure: Exception) {
+    provider?.close()
+    throw failure
+}
+
 fun startLoopbackHost(port: Int, inbox: Path): RunningHost = startLoopbackHost(port, inbox, 120_000, 5, false)
 
 fun startPrivateLoopbackHost(port: Int, inbox: Path, provider: OpaqueProvider): RunningHost = try {
@@ -83,16 +107,25 @@ fun startPrivateLoopbackHost(port: Int, inbox: Path, provider: OpaqueProvider): 
 }
 
 private fun startLoopbackHost(port: Int, inbox: Path, ttl: Long, failureLimit: Int, allowLoopbackFixture: Boolean,
-                              opaque: OpaqueProvider? = null, initialPrivate: Boolean = false): RunningHost {
+                              opaque: OpaqueProvider? = null, initialPrivate: Boolean = false,
+                              lan: List<LanAddress> = emptyList(), name: String = "NearShare Kotlin fixture",
+                              assets: HostAssets? = null, destination: HostInbox? = null): RunningHost {
     require(port in 1..65535)
     val local = "http://127.0.0.1:$port"
+    lan.forEach {
+        require(it.ip.matches(Regex("[0-9]{1,3}(\\.[0-9]{1,3}){3}")))
+        val address = InetAddress.getByName(it.ip)
+        require(address is Inet4Address && (address.isSiteLocalAddress || address.isLinkLocalAddress))
+    }
+    val hosts = (listOf("127.0.0.1") + lan.map(LanAddress::ip)).distinct()
+    val authorities = hosts.map { "$it:$port" }
+    val primary = lan.firstOrNull()?.let { "http://${it.ip}:$port" } ?: local
     val admin = ByteArray(32).apply { SecureRandom().nextBytes(this) }
         .let { Base64.getUrlEncoder().withoutPadding().encodeToString(it) }
     val pairing = Pairing(ttl = ttl, failureLimit = failureLimit, allowLoopbackFixture = allowLoopbackFixture,
-        opaque = opaque, initialPrivate = initialPrivate)
-    val name = "NearShare Kotlin fixture"
-    val presence = Presence(pairing, name)
-    val store = SessionStore(inbox, presence)
+        opaque = opaque, initialPrivate = initialPrivate, ownAddresses = lan.map(LanAddress::ip).toSet())
+    val presence = Presence(pairing, name, nativeInbox = destination != null)
+    val store = SessionStore(inbox, presence, destination)
     val activity = AtomicInteger()
     val socketIdentity = AttributeKey<Presence.Identity>("NearShare websocket identity")
     val socketWire = AttributeKey<SocketWire>("NearShare private websocket")
@@ -126,7 +159,33 @@ private fun startLoopbackHost(port: Int, inbox: Path, ttl: Long, failureLimit: I
             }
         })
     }
-    val server = embeddedServer(CIO, host = "127.0.0.1", port = port) {
+    val server = embeddedServer(CIO, configure = {
+        hosts.forEach { ip -> connectors.add(EngineConnectorBuilder().apply { host = ip; this.port = port }) }
+    }) {
+        if (lan.isNotEmpty()) intercept(ApplicationCallPipeline.Plugins) {
+            val authority = call.request.headers[HttpHeaders.Host]
+            val origin = call.request.headers[HttpHeaders.Origin]
+            val path = call.request.path()
+            val loopbackPort = Regex("127\\.0\\.0\\.1:[0-9]{1,5}")
+            val appRoute = path.startsWith("/api/") || path == "/events"
+            val relay = appRoute && origin == "http://localhost" && authority?.matches(loopbackPort) == true
+            val desktop = appRoute && origin?.removePrefix("http://")?.matches(loopbackPort) == true &&
+                origin.startsWith("http://") && authority in authorities
+            if (!relay && !desktop && (authority !in authorities || (origin != null && origin != "http://$authority"))) {
+                call.error(403, "Open NearShare using its displayed LAN address.")
+                finish()
+            } else if (relay || desktop) {
+                call.response.header("Access-Control-Allow-Origin", requireNotNull(origin))
+                call.response.header("Vary", "Origin")
+                call.response.header("Access-Control-Expose-Headers", "$LENGTH_HEADER, $META_HEADER")
+                if (call.request.local.method.value == "OPTIONS") {
+                    call.response.header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+                    call.response.header("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Requested-With, $PROOF_HEADER, $TYPE_HEADER")
+                    call.respondText("", status = HttpStatusCode.NoContent)
+                    finish()
+                }
+            }
+        }
         install(WebSockets) {
             pingPeriodMillis = 20_000
             timeoutMillis = 20_000
@@ -134,8 +193,13 @@ private fun startLoopbackHost(port: Int, inbox: Path, ttl: Long, failureLimit: I
         }
         routing {
             transfers(store, presence, activity, ::identity)
-            get("/host") { call.respondRedirect("/") }
-            get("/host.html") { call.respondRedirect("/") }
+            val entry = if (lan.isEmpty()) "/" else "/join"
+            get("/host") { call.respondRedirect(entry) }
+            get("/host.html") { call.respondRedirect(entry) }
+            if (lan.isNotEmpty()) {
+                get("/") { call.respondRedirect("/join") }
+                get("/index.html") { call.respondRedirect("/join") }
+            }
             route("/events") {
                 intercept(ApplicationCallPipeline.Plugins) {
                     if (call.request.path() != "/events") return@intercept
@@ -169,7 +233,7 @@ private fun startLoopbackHost(port: Int, inbox: Path, ttl: Long, failureLimit: I
             }
             get("/api/health") {
                 call.respondText(
-                    """{"ok":true,"version":"0.4.1-preview.5","port":$port,"time":"${Instant.now()}"}""",
+                    """{"ok":true,"version":"0.4.1-preview.6","port":$port,"time":"${Instant.now()}"}""",
                     ContentType.Application.Json,
                 )
             }
@@ -180,6 +244,9 @@ private fun startLoopbackHost(port: Int, inbox: Path, ttl: Long, failureLimit: I
                 call.json(200, buildJsonObject {
                     put("app", "NearShare")
                     put("deviceName", name)
+                    put("deviceId", pairing.instance)
+                    put("port", port)
+                    put("primaryLanUrl", primary)
                     put("protocolVersion", 2)
                     put("privatePairing", pairing.privateEnabled)
                 })
@@ -187,10 +254,13 @@ private fun startLoopbackHost(port: Int, inbox: Path, ttl: Long, failureLimit: I
             get("/api/diagnostics") {
                 if (!call.isAdmin()) return@get call.rejectAdmin()
                 call.json(200, buildJsonObject {
-                    put("boundAddress", "127.0.0.1")
+                    put("boundAddress", hosts.joinToString(", "))
                     put("port", port)
-                    put("platform", System.getProperty("os.name"))
-                    put("adapters", buildJsonArray {})
+                    put("platform", if (assets == null) System.getProperty("os.name") else "android")
+                    put("primaryLanUrl", primary)
+                    put("adapters", buildJsonArray { lan.forEach { adapter -> add(buildJsonObject {
+                        put("name", adapter.adapter); put("address", adapter.ip); put("url", "http://${adapter.ip}:$port")
+                    }) } })
                 })
             }
             post("/api/diagnostics/transfer") {
@@ -211,7 +281,12 @@ private fun startLoopbackHost(port: Int, inbox: Path, ttl: Long, failureLimit: I
                     put("approval", state.approval)
                     put("privatePairing", pairing.privateEnabled)
                     put("port", port)
-                    put("lanUrl", local)
+                    put("lanUrl", primary)
+                    put("addresses", buildJsonArray { lan.forEach { add(JsonPrimitive("http://${it.ip}:$port")) } })
+                    lan.firstOrNull()?.let { put("networkName", it.adapter) }
+                    put("inbox", if (destination != null) "Android inbox" else inbox.toString())
+                    put("storageBusy", activity.get() > 0)
+                    put("transfers", store.activeTransfers())
                     put("pending", buildJsonArray { state.pending.forEach { pending -> add(buildJsonObject {
                         put("id", pending.id); put("device", pending.device.asJson()); put("expiresAt", pending.expiresAt)
                     }) } })
@@ -240,7 +315,7 @@ private fun startLoopbackHost(port: Int, inbox: Path, ttl: Long, failureLimit: I
                 if (!call.isAdmin()) return@get call.rejectAdmin()
                 val code = pairing.snapshot().invitation.code
                 val encodedName = URLEncoder.encode(name, "UTF-8")
-                val url = "$local/join#code=$code&name=$encodedName" + if (pairing.privateEnabled) "&private=1" else ""
+                val url = "$primary/join#code=$code&name=$encodedName" + if (pairing.privateEnabled) "&private=1" else ""
                 call.json(200, buildJsonObject { put("url", url); put("qr", qrImage(url)) })
             }
             post("/api/admin/code") {
@@ -308,9 +383,34 @@ private fun startLoopbackHost(port: Int, inbox: Path, ttl: Long, failureLimit: I
                     else call.error(401, "Pair with this host to continue.")
                 }
             }
+            if (assets != null) get("/{asset...}") {
+                val path = call.parameters.getAll("asset")?.joinToString("/").orEmpty()
+                val file = if (path in setOf("join", "gallery")) "$path.html" else path
+                if (!file.matches(Regex("[A-Za-z0-9_./-]{1,300}")) ||
+                    file.split("/").any { it.isEmpty() || it.startsWith(".") }) return@get call.error(404, "Page not found.")
+                val open = assets.open(file) ?: return@get call.error(404, "Page not found.")
+                val mime = when (file.substringAfterLast('.')) {
+                    "js", "mjs" -> "text/javascript"
+                    "css" -> "text/css"
+                    "svg" -> "image/svg+xml"
+                    "webmanifest" -> "application/manifest+json"
+                    "woff2" -> "font/woff2"
+                    "wasm" -> "application/wasm"
+                    else -> URLConnection.guessContentTypeFromName(file) ?: "application/octet-stream"
+                }
+                call.response.header("X-Content-Type-Options", "nosniff")
+                call.respondOutputStream(ContentType.parse(mime)) { open.use { it.copyTo(this) } }
+            }
         }
-    }.start(wait = false)
-    return RunningHost(local, admin, activity) {
+    }
+    try {
+        server.start(wait = false)
+        runBlocking { withTimeout(5000) { server.engine.resolvedConnectors() } }
+    } catch (failure: Exception) {
+        server.stop(0, 500)
+        throw failure
+    }
+    return RunningHost(local, admin, primary, port, activity) {
         try { server.stop(250, 2000) } finally { opaque?.close() }
     }
 }

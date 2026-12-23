@@ -19,7 +19,7 @@ import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
-internal class Presence(private val pairing: Pairing, private val name: String) {
+internal class Presence(private val pairing: Pairing, private val name: String, private val nativeInbox: Boolean = false) {
     data class Identity(val device: Pairing.Device, val grant: Pairing.Grant? = null) {
         val id get() = device.id
         val host get() = grant == null
@@ -35,7 +35,7 @@ internal class Presence(private val pairing: Pairing, private val name: String) 
         private set
     var onDirectReady: (String) -> Unit = {}
 
-    fun capable(id: String) = peers[id]?.direct == true
+    fun capable(id: String) = (nativeInbox && id == hostDevice.id) || peers[id]?.direct == true
     fun privateEnabled() = pairing.privateEnabled
     fun online(id: String) = peers.containsKey(id)
     fun client(token: String) = pairing.session(token)?.let { Identity(it.device, it) }
@@ -44,7 +44,7 @@ internal class Presence(private val pairing: Pairing, private val name: String) 
     private fun device(device: Pairing.Device) = buildJsonObject {
         put("id", device.id)
         put("name", device.name)
-        put("kind", if (device.id == hostDevice.id) "desktop" else "phone")
+        put("kind", if (device.id == hostDevice.id && !nativeInbox) "desktop" else "phone")
         put("os", if (device.id == hostDevice.id) "NearShare host" else "Paired")
         put("link", "LAN")
         put("online", device.id == hostDevice.id || online(device.id))

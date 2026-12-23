@@ -41,7 +41,7 @@ internal fun transferPath(value: String): String {
     return value
 }
 
-internal class SessionStore(inbox: Path, private val presence: Presence) {
+internal class SessionStore(inbox: Path, private val presence: Presence, private val destination: HostInbox? = null) {
     private val root = Files.createDirectories(inbox.resolve(".nearshare-kotlin"))
     private val sessions = ConcurrentHashMap<String, Upload>()
     private val hostId = presence.localIdentity.id
@@ -72,6 +72,32 @@ internal class SessionStore(inbox: Path, private val presence: Presence) {
             ChunkFile(path.resolve("file-$index"), file.number("bytes")!!, chunkSize)
         }
 
+        fun prepareInbox() {
+            if (data.text("targetRole") != "host" || destination == null) return
+            val files = sources.associate { it.text("relativePath")!! to it.number("bytes")!! }
+            val remaining = sources.mapIndexed { index, file ->
+                val size = file.number("bytes")!!
+                size - chunks[index].ranges().sumOf { range ->
+                    minOf(chunkSize.toLong(), size - range.toLong() * chunkSize).coerceAtLeast(0)
+                }
+            }.sum()
+            prepareDestination(id, files, remaining)
+        }
+
+        private fun publishInbox() {
+            if (data.text("targetRole") != "host" || destination == null || data.flag("published")) return
+            storage {
+                val files = sources.filterNot { it.flag("removed") }
+                destination.prepare(id, files.associate { it.text("relativePath")!! to it.number("bytes")!! }, 0)
+                try {
+                    sources.forEachIndexed { index, file ->
+                        if (!file.flag("removed")) destination.publish(id, file.text("relativePath")!!, chunks[index].partial, file.text("sha256")!!)
+                    }
+                    update { put("published", true) }
+                } finally { destination.finish(id) }
+            }
+        }
+
         fun owner(actor: Presence.Identity) = actor.host || data.text("senderRole") == "client" && data.text("senderId") == actor.id
         fun visible(actor: Presence.Identity) = owner(actor) || data.text("targetRole") == "client" && target == actor.id
 
@@ -100,12 +126,35 @@ internal class SessionStore(inbox: Path, private val presence: Presence) {
             if (!owner(actor)) throw TransferProblem(403, "This upload belongs to another device.")
             if (complete) throw TransferProblem(409, "This upload is complete.")
             if (!presence.current(actor)) throw TransferProblem(401, "The sending session ended.")
-            return chunks.getOrNull(index)?.write(chunk, bytes) ?: throw TransferProblem(400, "Invalid file index.")
+            val written = chunks.getOrNull(index)?.write(chunk, bytes) ?: throw TransferProblem(400, "Invalid file index.")
+            if (written) lastChange = Instant.now().toString()
+            return written
+        }
+
+        @Volatile private var lastChange = initial.text("createdAt").orEmpty()
+        fun progress() = buildJsonObject {
+            put("id", id)
+            put("sender", data.text("senderName"))
+            put("updatedAt", lastChange)
+            put("files", buildJsonArray { sources.forEachIndexed { index, file ->
+                val size = file.number("bytes")!!
+                val ranges = chunks[index].ranges()
+                add(buildJsonObject {
+                    put("name", file.text("originalName"))
+                    put("total", chunks[index].chunkCount)
+                    put("received", ranges.size)
+                    put("bytes", size)
+                    put("receivedBytes", ranges.sumOf { minOf(chunkSize.toLong(), size - it.toLong() * chunkSize) })
+                })
+            } })
         }
 
         @Synchronized fun finish(actor: Presence.Identity, hashes: List<String>): JsonObject {
             if (!owner(actor)) throw TransferProblem(403, "This upload belongs to another device.")
-            if (complete) return publicRecord()
+            if (complete) {
+                publishInbox()
+                return publicRecord()
+            }
             if (hashes.size != chunks.size || hashes.any { !Regex("[0-9a-f]{64}").matches(it) }) {
                 throw TransferProblem(400, "Provide SHA-256 for every file.")
             }
@@ -123,6 +172,7 @@ internal class SessionStore(inbox: Path, private val presence: Presence) {
                 put("receivedAt", Instant.now().toString())
                 put("files", buildJsonArray { files.forEachIndexed { index, file -> add(file.updated { put("sha256", hashes[index]) }) } })
             }
+            publishInbox()
             return publicRecord()
         }
 
@@ -176,6 +226,7 @@ internal class SessionStore(inbox: Path, private val presence: Presence) {
     }
 
     fun get(id: String?) = id?.let { sessions[it] }
+    fun activeTransfers() = JsonArray(sessions.values.filterNot { it.complete }.take(50).map(Upload::progress))
     fun waitingFor(id: String) = sessions.values.filter {
         it.direct && it.target == id && it.data.text("targetRole") == "client" && !it.data.flag("delivered")
     }.sortedByDescending { it.data.text("createdAt") }.take(100)
@@ -215,6 +266,7 @@ internal class SessionStore(inbox: Path, private val presence: Presence) {
                 (known.data.text("targetId") == target || toHost && known.data.text("targetRole") == "host") &&
                 known.sources == files
             if (match) {
+                known.prepareInbox()
                 known.update {
                     put("senderId", actor.id)
                     put("senderName", actor.device.name)
@@ -226,8 +278,9 @@ internal class SessionStore(inbox: Path, private val presence: Presence) {
         }
         if (body.flag("recover")) throw TransferProblem(409, "Resume ID doesn't match the selected files or destination.")
         val total = files.fold(0L) { sum, f -> Math.addExact(sum, f.number("bytes")!!) }
-        if (total > Files.getFileStore(root).usableSpace) throw TransferProblem(507, "Not enough free space in the host inbox.")
+        if (total > root.toFile().usableSpace) throw TransferProblem(507, "Not enough free space in the host inbox.")
         val id = UUID.randomUUID().toString()
+        if (toHost) prepareDestination(id, files.associate { it.text("relativePath")!! to it.number("bytes")!! }, total)
         val chunkSize = body.number("preferredChunkSize")?.takeIf { it in 65536..MAX_CHUNK } ?: (1024 * 1024L)
         val data = buildJsonObject {
             put("uploadId", id)
@@ -248,6 +301,21 @@ internal class SessionStore(inbox: Path, private val presence: Presence) {
         writeManifest(path, data)
         sessions[id] = created
         return created to false
+    }
+
+    private fun prepareDestination(id: String, files: Map<String, Long>, remaining: Long) {
+        if (destination == null) return
+        storage {
+            destination.prepare(id, files, remaining)
+            destination.finish(id)
+        }
+    }
+
+    private fun storage(operation: () -> Unit) {
+        try { operation() }
+        catch (issue: Exception) {
+            throw TransferProblem(507, issue.message ?: "The selected inbox is unavailable.")
+        }
     }
 
     private companion object {
