@@ -23,7 +23,7 @@ The following steps describe the current source and local preview. The download 
 3. Scan the QR code or enter the six digits and confirm. Approve the device on Windows. The new client appears in **Devices**.
 4. Open **Send**, pick a file or folder, choose the recipient and send. The transfer card shows progress. Open **Inbox** on the receiving device to find the completed transfer.
 
-The Windows installer is unsigned. The Android release asset is debug-signed. See the [release notes](docs/release-0.4.0.md) and the [current preview verification](docs/verification-0.4.1-preview.3.md).
+The Windows installer is unsigned. The Android release asset is debug-signed. See the [release notes](docs/release-0.4.0.md) and the [current preview verification](docs/verification-0.4.1-preview.4.md).
 
 ## Platform support
 
@@ -152,7 +152,7 @@ The [CI workflow](.github/workflows/check.yml) runs type checks, protocol and hi
 | Large transfers | Windows loopback verified Standard Direct at 10 GiB plus 17 bytes and Private Direct at 2 GiB plus 17 bytes across restart. Real Wi-Fi throughput is unmeasured. |
 | Windows installer | NSIS package and unpacked app verified. Production signing and elevated install/upgrade/firewall checks are pending. |
 | Android | Debug APK and emulator transfers verified. Physical-phone QR capture, hotspot, TalkBack, frame timing and multi-GiB transfer checks are pending. |
-| Hosting and reconnection | Windows and the standalone Fastify host are available. Native Android hosting, browser hosting and remembered pairing across host restarts are planned. |
+| Hosting and reconnection | Windows and the standalone Fastify host are available. The [Android hosting prototype](docs/android-hosting.md) is outside the APK while the wire and device gates are open. Browser hosting and remembered pairing across host restarts are planned. |
 | macOS, Linux and iOS | Packaging or native project configuration is present. Installation and device verification are pending. |
 
 [Verification for the 0.4 series](docs/verification-0.4.0-preview.5.md) · [Release history](CHANGELOG.md)
