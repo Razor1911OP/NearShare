@@ -6,7 +6,7 @@ import { Pill } from "./app-frame";
 import { accents, useTheme } from "./use-theme";
 
 export function AppearanceButton() {
-  const { appearance, update, wallpaper } = useTheme();
+  const { appearance, update, wallpaper, animateWaves, waveNote } = useTheme();
   const dialog = useRef<HTMLDialogElement>(null);
   const title = useId();
   const modes = ["light", "dark", "system"] as const;
@@ -135,6 +135,11 @@ export function AppearanceButton() {
             <option value="off">Off</option>
           </select>
         </label>
+        <label className="flex min-h-12 items-center gap-3 text-sm font-medium">
+          <input type="checkbox" checked={animateWaves} onChange={(event) => update({ waves: event.target.checked })} />
+          Animate background (flowing waves)
+        </label>
+        {waveNote && <p className="text-xs text-muted-foreground">{waveNote}</p>}
       </dialog>
     </>
   );
