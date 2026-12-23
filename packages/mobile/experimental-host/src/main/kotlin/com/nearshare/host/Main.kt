@@ -4,16 +4,25 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
+import io.ktor.server.application.ApplicationCallPipeline
 import io.ktor.server.application.call
+import io.ktor.server.application.install
 import io.ktor.server.cio.CIO
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.request.receiveChannel
+import io.ktor.server.request.path
+import io.ktor.server.request.uri
 import io.ktor.server.response.respondText
 import io.ktor.server.response.header
+import io.ktor.server.response.respondRedirect
 import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
+import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
+import io.ktor.server.websocket.WebSockets
+import io.ktor.server.websocket.webSocket
+import io.ktor.util.AttributeKey
 import io.ktor.utils.io.readBuffer
 import kotlinx.io.readByteArray
 import kotlinx.serialization.json.Json
@@ -25,6 +34,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.Paths
 import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -32,51 +42,134 @@ import java.time.Instant
 import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicInteger
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.qrcode.QRCodeWriter
+import java.net.URLEncoder
 
-// On-device wiring must wait for the same public contract that the reference host passes.
 fun main() {
     val port = requireNotNull(System.getenv("NEARSHARE_EXPERIMENTAL_PORT")?.toIntOrNull())
-    require(port in 1..65535)
-    val readyFile = Path.of(requireNotNull(System.getenv("NEARSHARE_EXPERIMENTAL_READY")))
-    val local = "http://127.0.0.1:$port"
-    val admin = ByteArray(32).apply { SecureRandom().nextBytes(this) }
-        .let { Base64.getUrlEncoder().withoutPadding().encodeToString(it) }
+    val readyFile = Paths.get(requireNotNull(System.getenv("NEARSHARE_EXPERIMENTAL_READY")))
     val testMode = System.getenv("NODE_ENV") == "test"
-    val pairing = Pairing(
+    val host = startLoopbackHost(
+        port, readyFile.parent,
         ttl = System.getenv("NEARSHARE_PAIRING_TTL_MS")?.toLongOrNull()?.coerceIn(100, 900_000) ?: 120_000,
         failureLimit = System.getenv("NEARSHARE_PAIRING_FAILURES")?.toIntOrNull()?.coerceIn(2, 20) ?: 5,
         allowLoopbackFixture = testMode && System.getenv("NEARSHARE_DEV_ALLOW_SELF_PAIR") == "1",
+        opaque = System.getenv("NEARSHARE_KOTLIN_OPAQUE_SCRIPT")?.takeIf { testMode }?.let {
+            FixtureOpaque(requireNotNull(System.getenv("NEARSHARE_KOTLIN_OPAQUE_NODE")), Paths.get(it))
+        },
+        initialPrivate = System.getenv("NEARSHARE_TEST_PRIVATE_PAIRING") == "1",
     )
+    Runtime.getRuntime().addShutdownHook(Thread { host.close() })
+    Files.write(readyFile, (host.url + "/#admin=" + host.admin).toByteArray(), StandardOpenOption.CREATE_NEW)
+    CountDownLatch(1).await()
+}
+
+class RunningHost internal constructor(val url: String, val admin: String, private val activity: AtomicInteger,
+                                      private val stop: () -> Unit) : AutoCloseable {
+    fun hasActiveTransfers() = activity.get() > 0
+    override fun close() = stop()
+}
+
+/** Debug entry point. A LAN listener must wait for on-device conformance. */
+fun startLoopbackHost(port: Int, inbox: Path): RunningHost = startLoopbackHost(port, inbox, 120_000, 5, false)
+
+fun startPrivateLoopbackHost(port: Int, inbox: Path, provider: OpaqueProvider): RunningHost = try {
+    startLoopbackHost(port, inbox, 120_000, 5, false, provider, initialPrivate = true)
+} catch (failure: Exception) {
+    provider.close()
+    throw failure
+}
+
+private fun startLoopbackHost(port: Int, inbox: Path, ttl: Long, failureLimit: Int, allowLoopbackFixture: Boolean,
+                              opaque: OpaqueProvider? = null, initialPrivate: Boolean = false): RunningHost {
+    require(port in 1..65535)
+    val local = "http://127.0.0.1:$port"
+    val admin = ByteArray(32).apply { SecureRandom().nextBytes(this) }
+        .let { Base64.getUrlEncoder().withoutPadding().encodeToString(it) }
+    val pairing = Pairing(ttl = ttl, failureLimit = failureLimit, allowLoopbackFixture = allowLoopbackFixture,
+        opaque = opaque, initialPrivate = initialPrivate)
     val name = "NearShare Kotlin fixture"
-    fun ApplicationCall.isAdmin(): Boolean {
+    val presence = Presence(pairing, name)
+    val store = SessionStore(inbox, presence)
+    val activity = AtomicInteger()
+    val socketIdentity = AttributeKey<Presence.Identity>("NearShare websocket identity")
+    val socketWire = AttributeKey<SocketWire>("NearShare private websocket")
+    fun ApplicationCall.isAdmin(token: String? = null): Boolean {
         val host = request.headers[HttpHeaders.Host]
         val origin = request.headers[HttpHeaders.Origin]
-        val authorization = request.headers[HttpHeaders.Authorization] ?: return false
-        return host == "127.0.0.1:$port" && (origin == null || origin == local) &&
+        val authorization = token?.let { "Bearer $it" } ?: request.headers[HttpHeaders.Authorization] ?: return false
+        return request.local.remoteAddress == "127.0.0.1" && host == "127.0.0.1:$port" && (origin == null || origin == local) &&
             MessageDigest.isEqual(authorization.toByteArray(), "Bearer $admin".toByteArray())
     }
     suspend fun ApplicationCall.rejectAdmin() = error(403, "Host administration requires a local admin session.")
+    fun identity(call: ApplicationCall) = if (call.isAdmin()) presence.localIdentity else call.clientIdentity(presence)
+    fun joiningDevice(body: JsonObject): Pairing.Device {
+        val id = body.text("deviceId")?.takeIf { it.matches(Regex("[A-Za-z0-9._:-]{1,120}")) } ?: UUID.randomUUID().toString()
+        return Pairing.Device(id, body.text("name").orEmpty().trim().take(70).ifBlank { "NearShare device" })
+    }
     suspend fun ApplicationCall.respondPair(result: Pairing.Result) {
         result.retryAfter?.let { response.header(HttpHeaders.RetryAfter, it.toString()) }
         json(result.status, buildJsonObject {
-        put("ok", result.status < 400)
-        result.error?.let { put("error", it) }
-        result.waiting?.let { put("pending", it.id); put("expiresAt", it.expiresAt) }
-        result.grant?.let { grant ->
-            put("token", grant.token)
-            put("expiresAt", grant.expiresAt)
-            put("role", "client")
-            put("scopes", buildJsonArray { listOf("send", "receive", "notes", "clipboard").forEach { add(JsonPrimitive(it)) } })
-            put("device", grant.device.asJson())
-            put("host", buildJsonObject { put("deviceId", pairing.instance); put("deviceName", name) })
-        }
+            put("ok", result.status < 400)
+            result.error?.let { put("error", it) }
+            result.protected?.forEach { (key, value) -> put(key, value) }
+            result.waiting?.let { put("pending", it.id); put("expiresAt", it.expiresAt) }
+            result.grant?.let { grant ->
+                put("token", grant.token)
+                put("expiresAt", grant.expiresAt)
+                put("role", "client")
+                put("scopes", buildJsonArray { listOf("send", "receive", "notes", "clipboard").forEach { add(JsonPrimitive(it)) } })
+                put("device", grant.device.asJson())
+                put("host", buildJsonObject { put("deviceId", pairing.instance); put("deviceName", name) })
+            }
         })
     }
     val server = embeddedServer(CIO, host = "127.0.0.1", port = port) {
+        install(WebSockets) {
+            pingPeriodMillis = 20_000
+            timeoutMillis = 20_000
+            maxFrameSize = 1024 * 1024L
+        }
         routing {
+            transfers(store, presence, activity, ::identity)
+            get("/host") { call.respondRedirect("/") }
+            get("/host.html") { call.respondRedirect("/") }
+            route("/events") {
+                intercept(ApplicationCallPipeline.Plugins) {
+                    if (call.request.path() != "/events") return@intercept
+                    val protocols = call.request.headers[HttpHeaders.SecWebSocketProtocol]?.split(",")?.map(String::trim)
+                    var codec: SocketWire? = null
+                    val identity = if (protocols?.size == 2) when (protocols[0]) {
+                        "nearshare.host.v1" -> presence.localIdentity.takeIf { call.isAdmin(protocols[1]) }
+                        "nearshare.v1" -> presence.client(protocols[1])?.takeIf { it.grant?.privateWire == null }
+                        else -> null
+                    } else if (protocols?.size == 3 && protocols[0] == PRIVATE_PROTOCOL) {
+                        val client = presence.client(protocols[1])
+                        val wire = client?.grant?.privateWire
+                        if (wire != null && wire.consumeProof("GET", call.request.uri, "", protocols[2])) {
+                            codec = wire.socket(protocols[2])
+                            client
+                        } else null
+                    } else null
+                    if (identity == null) {
+                        call.error(401, "Pair with this host first.")
+                        finish()
+                    } else {
+                        call.attributes.put(socketIdentity, identity)
+                        codec?.let { call.attributes.put(socketWire, it) }
+                        call.response.header(HttpHeaders.SecWebSocketProtocol, protocols!![0])
+                    }
+                }
+                webSocket {
+                    presence.accept(call.attributes[socketIdentity], this, call.request.queryParameters["diagnostic"] == "1",
+                        call.attributes.getOrNull(socketWire))
+                }
+            }
             get("/api/health") {
                 call.respondText(
-                    """{"ok":true,"version":"0.4.1-preview.4","port":$port,"time":"${Instant.now()}"}""",
+                    """{"ok":true,"version":"0.4.1-preview.5","port":$port,"time":"${Instant.now()}"}""",
                     ContentType.Application.Json,
                 )
             }
@@ -88,8 +181,25 @@ fun main() {
                     put("app", "NearShare")
                     put("deviceName", name)
                     put("protocolVersion", 2)
-                    put("privatePairing", false)
+                    put("privatePairing", pairing.privateEnabled)
                 })
+            }
+            get("/api/diagnostics") {
+                if (!call.isAdmin()) return@get call.rejectAdmin()
+                call.json(200, buildJsonObject {
+                    put("boundAddress", "127.0.0.1")
+                    put("port", port)
+                    put("platform", System.getProperty("os.name"))
+                    put("adapters", buildJsonArray {})
+                })
+            }
+            post("/api/diagnostics/transfer") {
+                identity(call) ?: return@post call.error(401, "Pair with this host to continue.")
+                val sizeLimit = 16 * 1024L
+                val bytes = try { call.payload(sizeLimit, "application/octet-stream") }
+                    catch (_: TransferProblem) { return@post call.error(400, "Invalid diagnostic payload.") }
+                if (bytes.isEmpty() || bytes.size > sizeLimit) return@post call.error(400, "Send up to 16 KiB of binary data.")
+                call.sendPayload(200, ContentType.Application.OctetStream, bytes)
             }
             get("/api/admin/state") {
                 if (!call.isAdmin()) return@get call.rejectAdmin()
@@ -99,23 +209,39 @@ fun main() {
                     put("code", state.invitation.code)
                     put("expiresAt", state.invitation.expiresAt)
                     put("approval", state.approval)
-                    put("privatePairing", false)
+                    put("privatePairing", pairing.privateEnabled)
                     put("port", port)
                     put("lanUrl", local)
                     put("pending", buildJsonArray { state.pending.forEach { pending -> add(buildJsonObject {
                         put("id", pending.id); put("device", pending.device.asJson()); put("expiresAt", pending.expiresAt)
                     }) } })
-                    put("devices", buildJsonArray { state.devices.forEach { add(it.asJson()) } })
+                    put("direct", presence.capable(pairing.instance))
+                    put("devices", buildJsonArray { state.devices.forEach {
+                        add(buildJsonObject { put("id", it.id); put("name", it.name); put("online", presence.online(it.id)) })
+                    } })
                 })
             }
             post("/api/admin/settings") {
                 if (!call.isAdmin()) return@post call.rejectAdmin()
                 val body = call.smallJson() ?: return@post call.error(400, "Expected a small JSON object.")
-                if (body.containsKey("privatePairing")) return@post call.error(501, "Private pairing is unavailable in this fixture.")
+                val privateMode = (body["privatePairing"] as? JsonPrimitive)?.booleanOrNull
                 val approval = (body["approval"] as? JsonPrimitive)?.booleanOrNull
-                    ?: return@post call.error(400, "Supply an approval setting.")
-                pairing.setApproval(approval)
+                if (privateMode == null && approval == null) return@post call.error(400, "Supply a host setting.")
+                if (privateMode == true && opaque == null) return@post call.error(501, "This host has no Private pairing provider.")
+                if (privateMode != null && !pairing.setPrivate(privateMode)) return@post call.error(409, "Remove clients and pending requests first.")
+                approval?.let(pairing::setApproval)
                 call.ok()
+            }
+            get("/api/admin/logs") {
+                if (!call.isAdmin()) return@get call.rejectAdmin()
+                call.json(200, buildJsonObject { put("entries", kotlinx.serialization.json.JsonArray(pairing.audit())) })
+            }
+            get("/api/qr") {
+                if (!call.isAdmin()) return@get call.rejectAdmin()
+                val code = pairing.snapshot().invitation.code
+                val encodedName = URLEncoder.encode(name, "UTF-8")
+                val url = "$local/join#code=$code&name=$encodedName" + if (pairing.privateEnabled) "&private=1" else ""
+                call.json(200, buildJsonObject { put("url", url); put("qr", qrImage(url)) })
             }
             post("/api/admin/code") {
                 if (!call.isAdmin()) return@post call.rejectAdmin()
@@ -124,15 +250,20 @@ fun main() {
             }
             post("/api/pair") {
                 val body = call.smallJson() ?: return@post call.error(400, "Expected a small JSON object.")
-                val id = body.text("deviceId")?.takeIf { it.matches(Regex("[A-Za-z0-9._:-]{1,120}")) }
-                    ?: UUID.randomUUID().toString()
-                val device = Pairing.Device(id, body.text("name").orEmpty().trim().take(70).ifBlank { "NearShare device" })
                 // The fixture listens only on IPv4 loopback.
-                call.respondPair(pairing.join(body.text("code").orEmpty(), device, "127.0.0.1"))
+                call.respondPair(pairing.join(body.text("code").orEmpty(), joiningDevice(body), call.request.local.remoteAddress))
             }
             post("/api/pair/claim") {
                 val body = call.smallJson() ?: return@post call.error(400, "Expected a small JSON object.")
-                call.respondPair(pairing.claim(body.text("pending").orEmpty()))
+                call.respondPair(pairing.claim(body.text("pending").orEmpty(), body.text("proof")))
+            }
+            post("/api/pair/private/start") {
+                val body = call.smallJson(2048) ?: return@post call.error(400, "Expected a small JSON object.")
+                call.respondPair(pairing.startPrivate(body.text("startLoginRequest").orEmpty(), joiningDevice(body), call.request.local.remoteAddress))
+            }
+            post("/api/pair/private/finish") {
+                val body = call.smallJson(2048) ?: return@post call.error(400, "Expected a small JSON object.")
+                call.respondPair(pairing.finishPrivate(body.text("challengeId").orEmpty(), body.text("finishLoginRequest").orEmpty(), call.request.local.remoteAddress))
             }
             post("/api/admin/pending/{id}") {
                 if (!call.isAdmin()) return@post call.rejectAdmin()
@@ -144,39 +275,74 @@ fun main() {
             }
             delete("/api/admin/devices/{id}") {
                 if (!call.isAdmin()) return@delete call.rejectAdmin()
-                pairing.revoke(call.parameters["id"].orEmpty())
+                presence.revoke(call.parameters["id"].orEmpty())
                 call.ok()
             }
             get("/api/client/session") {
-                val token = call.request.headers[HttpHeaders.Authorization]?.takeIf { it.startsWith("Bearer ") }
-                    ?.removePrefix("Bearer ").orEmpty()
-                val grant = pairing.session(token) ?: return@get call.error(401, "Pair with this host to continue.")
+                val grant = call.clientIdentity(presence)?.grant ?: return@get call.error(401, "Pair with this host to continue.")
                 call.json(200, buildJsonObject {
                     put("ok", true)
                     put("host", buildJsonObject { put("deviceName", name) })
                     put("device", grant.device.asJson())
                 })
             }
+            post("/api/client/forget") {
+                val client = call.clientIdentity(presence) ?: return@post call.error(401, "Pair with this host to continue.")
+                presence.revoke(client.id)
+                call.ok()
+            }
+            get("/api/clipboard/latest") {
+                identity(call) ?: return@get call.error(401, "Pair with this host to continue.")
+                call.json(200, buildJsonObject { presence.clipboard?.let { put("item", it) } })
+            }
+            post("/api/clipboard") {
+                val actor = identity(call) ?: return@post call.error(401, "Pair with this host to continue.")
+                val incoming = call.smallJson(600_000) ?: return@post call.error(400, "Invalid clipboard.")
+                val item = presence.updateClipboard(actor, incoming.text("type") ?: "text", incoming.text("content").orEmpty())
+                call.json(200, buildJsonObject { put("ok", true); put("item", item) })
+            }
+            route("/api/{rest...}") {
+                handle {
+                    if (call.clientIdentity(presence) != null) call.error(403, "This operation is outside the client session scope.")
+                    else if (call.isAdmin()) call.error(404, "API route not found.")
+                    else call.error(401, "Pair with this host to continue.")
+                }
+            }
         }
     }.start(wait = false)
-    Runtime.getRuntime().addShutdownHook(Thread { server.stop(250, 2000) })
-    Files.writeString(readyFile, "$local/#admin=$admin", StandardOpenOption.CREATE_NEW)
-    // Keep the server lifetime independent of the ready-file writer.
-    CountDownLatch(1).await()
+    return RunningHost(local, admin, activity) {
+        try { server.stop(250, 2000) } finally { opaque?.close() }
+    }
 }
 
-private suspend fun ApplicationCall.smallJson(): JsonObject? {
-    val bytes = receiveChannel().readBuffer(8193L).readByteArray()
-    if (bytes.size > 8192) return null
+internal suspend fun ApplicationCall.smallJson(max: Long = 8192): JsonObject? {
+    val bytes = try { payload(max, "application/json") } catch (_: TransferProblem) { return null }
+    if (bytes.size > max) return null
     return try { Json.parseToJsonElement(bytes.decodeToString()) as? JsonObject }
     catch (_: IllegalArgumentException) { null }
 }
 
-private fun JsonObject.text(key: String) = (get(key) as? JsonPrimitive)?.takeIf { it.isString }?.content
+internal suspend fun ApplicationCall.requiredJson(max: Long = 8192) =
+    smallJson(max) ?: throw TransferProblem(400, "Expected a JSON object within the request limit.")
+
+internal fun JsonObject.text(key: String) = (get(key) as? JsonPrimitive)?.takeIf { it.isString }?.content
 private fun Pairing.Device.asJson() = buildJsonObject { put("id", id); put("name", name) }
-private suspend fun ApplicationCall.json(code: Int, body: JsonObject) {
+internal suspend fun ApplicationCall.json(code: Int, body: JsonObject) {
     response.header(HttpHeaders.CacheControl, "no-store")
-    respondText(body.toString(), ContentType.Application.Json, HttpStatusCode.fromValue(code))
+    sendPayload(code, ContentType.Application.Json, body.toString().toByteArray())
 }
-private suspend fun ApplicationCall.error(code: Int, text: String) = json(code, buildJsonObject { put("ok", false); put("error", text) })
-private suspend fun ApplicationCall.ok() = json(200, buildJsonObject { put("ok", true) })
+internal suspend fun ApplicationCall.error(code: Int, text: String) = json(code, buildJsonObject { put("ok", false); put("error", text) })
+internal suspend fun ApplicationCall.ok() = json(200, buildJsonObject { put("ok", true) })
+
+private fun qrImage(url: String): String {
+    val matrix = QRCodeWriter().encode(url, BarcodeFormat.QR_CODE, 0, 0)
+    val svg = buildString {
+        append("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 ${matrix.width} ${matrix.height}\">")
+        append("<rect width=\"100%\" height=\"100%\" fill=\"white\"/><path shape-rendering=\"crispEdges\" d=\"")
+        for (y in 0 until matrix.height) for (x in 0 until matrix.width) {
+            if (matrix[x, y]) append("M$x,$y h1v1h-1z")
+        }
+        append("\"/></svg>")
+    }
+    return "data:image/svg+xml;base64," + Base64.getEncoder().encodeToString(svg.toByteArray())
+}

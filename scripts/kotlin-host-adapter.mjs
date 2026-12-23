@@ -12,7 +12,8 @@ export async function start({ inbox, port, env }) {
     ? join(process.env.JAVA_HOME, "bin", process.platform === "win32" ? "java.exe" : "java") : "java";
   const ready = join(inbox, `kotlin-ready-${randomUUID()}.txt`);
   const child = spawn(java, ["-cp", join(library, "*"), "com.nearshare.host.MainKt"], {
-    env: { ...process.env, ...env, NEARSHARE_EXPERIMENTAL_PORT: String(port), NEARSHARE_EXPERIMENTAL_READY: ready },
+    env: { ...process.env, ...env, NEARSHARE_EXPERIMENTAL_PORT: String(port), NEARSHARE_EXPERIMENTAL_READY: ready,
+      NEARSHARE_KOTLIN_OPAQUE_NODE: process.execPath, NEARSHARE_KOTLIN_OPAQUE_SCRIPT: resolve("scripts/kotlin-opaque-bridge.mjs") },
     stdio: ["ignore", "ignore", "ignore"],
     windowsHide: true,
   });

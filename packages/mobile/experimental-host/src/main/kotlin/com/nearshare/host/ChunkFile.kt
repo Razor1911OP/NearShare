@@ -10,20 +10,19 @@ import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
 import java.util.BitSet
-import java.util.HexFormat
 
 /** One resumable file in a private session directory. Callers own session isolation. */
 internal class ChunkFile(private val directory: Path, private val size: Long, private val chunkSize: Int) {
-    private val partial = directory.resolve("file.partial")
+    val partial: Path = directory.resolve("file.partial")
     private val checkpoint = directory.resolve("ranges")
-    private val chunkCount: Int
+    val chunkCount: Int
     private val committed: BitSet
 
     init {
         require(size >= 0 && chunkSize in 65536..(8 * 1024 * 1024))
         val count = size / chunkSize + if (size % chunkSize == 0L) 0 else 1
         require(count <= Int.MAX_VALUE)
-        chunkCount = count.toInt()
+        chunkCount = maxOf(1, count.toInt())
         Files.createDirectories(directory)
         if (Files.notExists(partial)) {
             if (Files.exists(checkpoint)) throw IOException("Saved ranges have no partial file.")
@@ -57,18 +56,37 @@ internal class ChunkFile(private val directory: Path, private val size: Long, pr
     fun ranges(): IntArray = committed.stream().toArray()
 
     @Synchronized
-    fun verify(expected: String): Boolean {
+    fun read(index: Int): ByteArray? {
+        val length = requiredLength(index)
+        if (!committed[index]) return null
+        return ByteArray(length).also { bytes ->
+            RandomAccessFile(partial.toFile(), "r").use { file ->
+                file.seek(index.toLong() * chunkSize)
+                file.readFully(bytes)
+            }
+        }
+    }
+
+    @Synchronized
+    fun resetRanges() {
+        saveCheckpoint(BitSet())
+        committed.clear()
+    }
+
+    @Synchronized
+    fun verify(expected: String, active: () -> Boolean = { true }): Boolean {
         if (committed.cardinality() != chunkCount || Files.size(partial) != size) return false
         val hash = MessageDigest.getInstance("SHA-256")
         Files.newInputStream(partial).use { source ->
             val buffer = ByteArray(256 * 1024)
             while (true) {
+                if (!active()) throw TransferProblem(401, "The sending session ended.")
                 val count = source.read(buffer)
                 if (count < 0) break
                 hash.update(buffer, 0, count)
             }
         }
-        return HexFormat.of().formatHex(hash.digest()) == expected
+        return hash.digest().joinToString("") { "%02x".format(it) } == expected
     }
 
     private fun readCheckpoint(): BitSet {
