@@ -2,6 +2,8 @@ import { Capacitor, registerPlugin, type PluginListenerHandle } from "@capacitor
 
 const bridge = registerPlugin<{
   pending(): Promise<{ url?: string }>;
+  hasExternalCamera(): Promise<{ available: boolean }>;
+  openExternalCamera(): Promise<void>;
   addListener(
     event: "invitation",
     callback: (link: { url: string }) => void,

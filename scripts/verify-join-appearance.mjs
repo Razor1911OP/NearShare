@@ -141,5 +141,18 @@ export async function verifyJoinAppearance({ cdp, js, until, viewport, pics }) {
   })()`);
   await until(async () => (await read()) === "123456", "six digits pasted");
   assert.equal(await js('document.querySelector(".pair-submit").disabled'), false);
-  console.log("PASS: 20 Join screenshots, 48 palette contrast combinations and six-digit paste in " + pics);
+  await js('document.querySelector(".pair-code-cell").focus()');
+  await cdp("Input.insertText", { text: "9" });
+  await until(async () => (await read()) === "923456", "digit replaced");
+  const index = () => js('[...document.querySelectorAll(".pair-code-cell")].indexOf(document.activeElement)');
+  assert.equal(await index(), 1);
+  for (let press = 0; press < 2; press++) {
+    await cdp("Input.dispatchKeyEvent", { type: "keyDown", key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 });
+    await cdp("Input.dispatchKeyEvent", { type: "keyUp", key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 });
+  }
+  assert.equal(await index(), 0);
+  assert.equal(await js('document.querySelector(".pair-submit").disabled'), true);
+  await js('document.querySelector(".pair-more summary").click()');
+  assert.equal(await js('document.querySelector(".pair-more").open'), true);
+  console.log("PASS: 20 Join screenshots, 48 palette contrast combinations, keyboard entry and paste in " + pics);
 }

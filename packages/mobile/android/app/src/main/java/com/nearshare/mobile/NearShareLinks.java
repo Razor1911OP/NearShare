@@ -2,6 +2,7 @@ package com.nearshare.mobile;
 
 import android.content.Intent;
 import android.net.Uri;
+import android.provider.MediaStore;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -43,5 +44,30 @@ public final class NearShareLinks extends Plugin {
         if (pending != null) data.put("url", pending);
         pending = null;
         call.resolve(data);
+    }
+
+    @PluginMethod
+    public void hasExternalCamera(PluginCall call) {
+        Intent camera = new Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA);
+        JSObject data = new JSObject();
+        data.put("available", camera.resolveActivity(getContext().getPackageManager()) != null);
+        call.resolve(data);
+    }
+
+    @PluginMethod
+    public void openExternalCamera(PluginCall call) {
+        Intent camera = new Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA);
+        if (camera.resolveActivity(getContext().getPackageManager()) == null) {
+            call.reject("No camera app is available.");
+            return;
+        }
+        getActivity().runOnUiThread(() -> {
+            try {
+                getActivity().startActivity(Intent.createChooser(camera, "Open a camera app"));
+                call.resolve();
+            } catch (RuntimeException error) {
+                call.reject("Could not open the camera app.", error);
+            }
+        });
     }
 }

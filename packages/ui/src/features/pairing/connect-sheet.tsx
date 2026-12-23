@@ -13,6 +13,7 @@ import { makeDeviceIdentity } from "../nearshare/protocol";
 import { ConnectionDiagnostics } from "./connection-diagnostics";
 import { readInvitationQr } from "./read-invitation-qr";
 import { QrCamera } from "./qr-camera";
+import { nativeLinks } from "./native-links";
 
 const CODE_LENGTH = 6;
 const DISCOVERY_TIMEOUT_MS = 6500;
@@ -33,6 +34,7 @@ export function ConnectSheet({ inline = false, onBusy }: { inline?: boolean; onB
   const [readingQr, setReadingQr] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [canStreamCamera, setCanStreamCamera] = useState(false);
+  const [canOpenExternalCamera, setCanOpenExternalCamera] = useState(false);
   const [invitationError, setInvitationError] = useState("");
   const [invitation, setInvitation]=useState<Invitation>();
   const [offerApp,setOfferApp]=useState(false);
@@ -51,6 +53,11 @@ export function ConnectSheet({ inline = false, onBusy }: { inline?: boolean; onB
     setPhone(native || /Android|iPhone/i.test(navigator.userAgent));
     setCanStreamCamera((!native || Capacitor.getPlatform() === "android") &&
       typeof navigator.mediaDevices?.getUserMedia === "function");
+    let current = true;
+    void nativeLinks()?.hasExternalCamera().then(({ available }) => {
+      if (current) setCanOpenExternalCamera(available);
+    }).catch(() => {});
+    return () => { current = false; };
   }, []);
   const prefill = useCallback((value:Invitation) => {
     setInvitation(value);
@@ -294,6 +301,12 @@ export function ConnectSheet({ inline = false, onBusy }: { inline?: boolean; onB
                     onClick={() => pickQr(cameraInput.current)}><Camera size={16} aria-hidden /> Take QR photo</button>}
                   <button type="button" className="pair-option" disabled={busy || readingQr}
                     onClick={() => pickQr(qrInput.current)}>Choose QR image</button>
+                  {canOpenExternalCamera && <button type="button" className="pair-option" disabled={busy || readingQr}
+                    onClick={() => {
+                      setCameraOpen(false);
+                      if (moreWays.current) moreWays.current.open = false;
+                      void nativeLinks()?.openExternalCamera().catch(() => setInvitationError("Could not open a camera app. Choose a QR image or enter the code."));
+                    }}>Open a camera app</button>}
                   <button type="button" className="pair-option" disabled={busy} onClick={() => {
                     if (moreWays.current) moreWays.current.open = false;
                     enterAddress();
