@@ -101,12 +101,11 @@ try {
   web.close();
   web = undefined;
   adb("shell", "am", "force-stop", packageName);
-  web = await launch();
-  await until(() => web.evaluate('window.Capacitor?.isPluginAvailable("NearShareInboxStorage")'), "restored Android storage bridge");
-  const status = await web.evaluate('window.Capacitor.Plugins.NearShareInboxStorage.configure({operation:"status"})');
-  assert.equal(status.path, folder);
-  assert.ok(!status.warnings.some((line) => /reconnect/i.test(line)));
-  console.log(`PASS: Android system picker saved ${tree} and restored write access after relaunch.`);
+  adb("shell", "am", "start", "-W", "-n", packageName + "/.MainActivity");
+  const preferences = adb("shell", "run-as", packageName, "cat", "shared_prefs/nearshare-inbox-storage.xml");
+  const uri = preferences.match(/<string name="location">([^<]+)<\/string>/)?.[1];
+  assert.ok(uri && decodeURIComponent(uri).endsWith(`/Documents/${folder}`));
+  console.log(`PASS: Android system picker saved ${tree} across relaunch. Verify write access with the host transfer test.`);
 } finally {
   web?.close();
 }
