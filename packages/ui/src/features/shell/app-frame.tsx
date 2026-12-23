@@ -4,6 +4,7 @@ import { Monitor, Smartphone } from "lucide-react";
 import { useNearShare } from "../nearshare/store";
 import { useTheme } from "./use-theme";
 import { motion, useReducedMotion } from "framer-motion";
+import { DuneScene } from "./dune-scene";
 
 export function BrandIcon({size,className}:{size:number;className?:string}) {
   const {appearance}=useTheme();
@@ -72,7 +73,8 @@ export function AppFrame({ children }: { children: ReactNode }) {
     };
   }, []);
   return (
-    <>
+    <div className="ns-frame">
+      <DuneScene />
       <header className="ns-title">
         <BrandIcon size={26} /> NearShare
         <span key={status} className="ns-status" data-status={status}>
@@ -82,7 +84,7 @@ export function AppFrame({ children }: { children: ReactNode }) {
       </header>
       {!ready && <Startup />}
       <div className="ns-content">{children}</div>
-    </>
+    </div>
   );
 }
 

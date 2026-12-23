@@ -1,0 +1,89 @@
+.ns-frame { isolation: isolate; min-height: 100dvh; }
+.ns-frame .ambient-field::before,
+.ns-frame .ambient-field::after { display: none; }
+
+.dune-scene {
+  --sky-top: color-mix(in oklab, var(--background) 84%, white);
+  --sky-end: color-mix(in oklab, var(--palette-seed) 22%, var(--background));
+  --dune-light: color-mix(in oklab, var(--background) 86%, var(--palette-tertiary));
+  --dune-middle: color-mix(in oklab, var(--background) 74%, var(--palette-secondary));
+  --dune-front: color-mix(in oklab, var(--background) 65%, var(--palette-seed));
+  --dune-edge: color-mix(in oklab, var(--background) 92%, white);
+  --haze-strength: .32;
+  --horizon: 68%;
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse at 68% var(--horizon), color-mix(in oklab, var(--primary-container) 68%, transparent), transparent 47%),
+    linear-gradient(180deg, var(--sky-top), var(--background) 32%, var(--sky-end) var(--horizon));
+}
+.dark .dune-scene {
+  --sky-top: color-mix(in oklab, var(--palette-seed) 4%, #05070c);
+  --sky-end: color-mix(in oklab, var(--palette-seed) 19%, #0a101a);
+  --dune-light: color-mix(in oklab, var(--palette-secondary) 11%, #17151b);
+  --dune-middle: color-mix(in oklab, var(--palette-seed) 8%, #101219);
+  --dune-front: color-mix(in oklab, var(--palette-tertiary) 5%, #090b10);
+  --dune-edge: color-mix(in oklab, var(--palette-seed) 26%, #27222a);
+  --haze-strength: .17;
+  background:
+    radial-gradient(ellipse 68% 21% at 55% var(--horizon), color-mix(in oklab, var(--palette-seed) 15%, transparent), transparent),
+    linear-gradient(180deg, var(--sky-top), var(--sky-end) var(--horizon), var(--dune-front));
+}
+.dune-scene::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(circle at 32% 58%, color-mix(in srgb, var(--sky-top) 24%, transparent) .65px, transparent .9px) 0 0 / 4px 5px,
+    radial-gradient(ellipse at 53% 40%, transparent 45%, color-mix(in oklab, var(--sky-top) 45%, transparent));
+  opacity: .36;
+}
+.dune-stars,
+.dune-haze { position: absolute; inset: 0; width: 100%; height: 100%; }
+.dune-stars { display: none; color: color-mix(in oklab, var(--palette-seed) 24%, #fff0dc); }
+.dark .dune-stars { display: block; }
+.dune-haze > i {
+  position: absolute;
+  left: -14%;
+  top: 16%;
+  width: 82%;
+  height: 68%;
+  border-radius: 48%;
+  background: radial-gradient(ellipse at 50% 55%, var(--palette-seed), transparent 65%);
+  opacity: var(--haze-strength);
+}
+.dune-haze > i + i {
+  left: 34%;
+  top: 1%;
+  background: radial-gradient(ellipse at 53% 60%, var(--palette-tertiary), transparent 67%);
+}
+.dune-ridges {
+  position: absolute;
+  inset: auto -12px -12px;
+  width: calc(100% + 24px);
+  height: 35%;
+  transform: translate3d(var(--dune-x, 0px), var(--dune-y, 0px), 0);
+}
+.dune-ridges path { fill: var(--dune-light); stroke: var(--dune-edge); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.dune-ridges path:nth-child(2) { fill: var(--dune-middle); }
+.dune-ridges path:nth-child(3) { fill: var(--dune-front); }
+:root:is(.contrast-high, [data-effects="off"]) .dune-scene { display: none; }
+@media (max-aspect-ratio: 4/5) {
+  .dune-scene { --horizon: 73%; }
+  .dune-ridges { height: 30%; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-effects="full"] .dune-haze > i { animation: dune-drift 49s ease-in-out infinite alternate; }
+  :root[data-effects="full"] .dune-haze > i + i { animation-duration: 57s; animation-direction: alternate-reverse; }
+  :root[data-effects="full"] .dune-scene[data-paused="true"] .dune-haze > i { animation-play-state: paused; }
+}
+@media (pointer: fine) {
+  :root[data-effects="full"].dark .dune-haze { mix-blend-mode: screen; }
+}
+@media (forced-colors: active) { .dune-scene { display: none; } }
+@keyframes dune-drift {
+  to { transform: translate3d(17%, 8%, 0) scale(1.12); opacity: calc(var(--haze-strength) * .7); }
+}

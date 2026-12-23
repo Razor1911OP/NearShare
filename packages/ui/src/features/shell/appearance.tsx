@@ -126,13 +126,14 @@ export function AppearanceButton() {
           />
           High contrast
         </label>
-        <label className="flex min-h-12 items-center gap-3 text-sm font-medium">
-          <input
-            type="checkbox"
-            checked={appearance.effects === "reduced"}
-            onChange={(event) => update({ effects: event.target.checked ? "reduced" : "full" })}
-          />
-          Reduce background effects
+        <label className="mt-2 flex min-h-12 flex-wrap items-center justify-between gap-3 text-sm font-medium">
+          Background effects
+          <select className="min-h-12 rounded-xl border border-border bg-surface px-3"
+            value={appearance.effects} onChange={(event) => update({ effects: event.target.value as typeof appearance.effects })}>
+            <option value="full">Full</option>
+            <option value="reduced">Reduced</option>
+            <option value="off">Off</option>
+          </select>
         </label>
       </dialog>
     </>

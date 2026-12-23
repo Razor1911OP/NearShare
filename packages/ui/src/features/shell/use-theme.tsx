@@ -25,7 +25,7 @@ type Appearance = {
   contrast: boolean;
   accent: Accent | "wallpaper";
   style: "material" | "glass";
-  effects: "full" | "reduced";
+  effects: "full" | "reduced" | "off";
 };
 const defaults: Appearance = {
   mode: "system",
@@ -75,6 +75,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
           }
         const mode = localStorage.getItem("ns-theme");
         const preference = localStorage.getItem("ns-accent");
+        const effects = localStorage.getItem("ns-effects");
         const accent =
           preference === "wallpaper" ? preference : accents.find((value) => value === preference);
         setAppearance({
@@ -82,7 +83,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
           contrast: localStorage.getItem("ns-contrast") === "1",
           accent: accent ?? defaults.accent,
           style: localStorage.getItem("ns-style") === "glass" ? "glass" : "material",
-          effects: localStorage.getItem("ns-effects") === "reduced" ? "reduced" : "full",
+          effects: effects === "reduced" || effects === "off" ? effects : "full",
         });
       } catch {
         setAppearance({ ...defaults, mode: preferred });
@@ -113,8 +114,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
         else root.style.removeProperty(prop);
       }
       root.dataset.style = appearance.style;
-      root.dataset.effects =
-        performanceLimited || appearance.effects === "reduced" ? "reduced" : "full";
+      root.dataset.effects = performanceLimited && appearance.effects === "full" ? "reduced" : appearance.effects;
       root.style.colorScheme = dark ? "dark" : "light";
     };
     apply();
