@@ -20,12 +20,22 @@ import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 @CapacitorPlugin(name="NearShareInbox")
 public final class NearShareInbox extends Plugin {
-    private final ExecutorService io = Executors.newSingleThreadExecutor();
+    private final ScheduledExecutorService io = Executors.newSingleThreadScheduledExecutor();
+    private InboxCleanup cleanup;
+
+    @Override public void load() {
+        cleanup = new InboxCleanup(getContext().getApplicationContext());
+        io.scheduleWithFixedDelay(() -> {
+            try { cleanup.sweep(null, false, true); }
+            catch (Exception error) { android.util.Log.w("NearShareInbox", "Partial inbox maintenance could not finish.", error); }
+        }, 0, 5, TimeUnit.MINUTES);
+    }
 
     private File resolve(File dir, String name) throws IOException {
         if(name==null || name.isEmpty() || name.contains("\\") || name.startsWith("/")) throw new IOException("Invalid file path");
@@ -68,6 +78,8 @@ public final class NearShareInbox extends Plugin {
         JSObject result=new JSObject();
         File root=new File(getContext().getFilesDir(),"inbox");
         String op=call.getString("op","");
+        if (op.equals("cleanup")) return cleanup.sweep(call.getData().optJSONObject("rules"),
+            call.getData().optBoolean("confirmed", false), false);
         if(op.equals("list")){
             JSArray rows=new JSArray();
             File[] dirs=root.listFiles();
@@ -116,6 +128,7 @@ public final class NearShareInbox extends Plugin {
                 }
                 staging.mkdirs();
                 if(!part.exists())part.createNewFile();
+                InboxCleanup.mark(staging, id);
                 if(size-part.length()>root.getParentFile().getUsableSpace())throw new IOException("Free storage space and try again.");
                 result.put("offset",part.length());
                 break;

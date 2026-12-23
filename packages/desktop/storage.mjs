@@ -164,10 +164,11 @@ export function registerStorage({ origin, requireLocalWindow, getWindow, activeH
     return value.folder;
   }
 
+  const removingPartials = new Set();
   async function begin(id) {
     await ready;
     if (changeInProgress) throw Error("Inbox settings are changing. Try the transfer again.");
-    if (!transferId.test(id) || bindings.has(id)) throw Error("This transfer is already using an inbox.");
+    if (!transferId.test(id) || bindings.has(id) || removingPartials.has(id)) throw Error("This transfer is already using an inbox.");
     const selection = saved(id).then(async (previous) => {
       if (previous) return previous;
       const legacy = await Promise.all([join(defaultFolder, ".partial", id), join(defaultFolder, id)]
@@ -191,6 +192,13 @@ export function registerStorage({ origin, requireLocalWindow, getWindow, activeH
 
   return {
     begin,
+    isReceiving: (id) => bindings.has(id) || removingPartials.has(id),
+    lockPartial(id) {
+      if (bindings.has(id) || removingPartials.has(id)) return false;
+      removingPartials.add(id);
+      return true;
+    },
+    unlockPartial: (id) => removingPartials.delete(id),
     finish: (id) => bindings.delete(id),
     async folderFor(id) {
       await ready;

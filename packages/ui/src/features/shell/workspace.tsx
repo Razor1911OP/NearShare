@@ -44,10 +44,11 @@ function fromLocation(): Screen {
   return screens.find(([key]) => location.hash === "#" + key)?.[0] ?? "devices";
 }
 
-export function Workspace({ renderDevices, inbox, hostStorageBusy }: {
+export function Workspace({ renderDevices, inbox, hostStorageBusy, hostSettings }: {
   renderDevices?: (actions: DevicesActions) => ReactNode;
   inbox?: ReactNode;
   hostStorageBusy?: boolean;
+  hostSettings?: ReactNode;
 } = {}) {
   const { host, disconnect } = useTransportContext();
   const transferring = useNearShare((state) => state.transfers.some((item) => item.state === "active"));
@@ -174,6 +175,7 @@ export function Workspace({ renderDevices, inbox, hostStorageBusy }: {
         <div hidden={screen !== "settings"} className="space-y-4">
           <Panel title="Appearance" hint="Choose a style, palette, and theme." action={<AppearanceButton />} />
           <StoragePanel visible={screen === "settings"} transferring={transferring || Boolean(hostStorageBusy)} />
+          {hostSettings}
           {nativeInbox() && <Panel title="NearShare Direct" hint={host?"Stream to the selected host inbox.":"Automatically save verified files from paired apps in your local NearShare inbox."}>
             <label className="flex min-h-12 items-center gap-3 text-sm"><input type="checkbox" defaultChecked={canDirect()} onChange={event=>{
               void window.nearShareDesktop?.preferences({"ns-direct":event.target.checked?"on":"off"}).catch(()=>{});

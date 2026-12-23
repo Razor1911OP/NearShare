@@ -8,6 +8,7 @@ import { useNearShare } from "./store";
 interface TransportContextValue {
   connect: (p: { code: string; server: string; name: string; privateMode: boolean }) => Promise<boolean>;
   disconnect: () => void;
+  controlTransfer: (id: string, state: "paused" | "cancelled") => Promise<void>;
   connectOpen: boolean;
   incomingInvitation?: Invitation;
   openConnect: () => void;
@@ -18,7 +19,7 @@ interface TransportContextValue {
 const TransportContext = createContext<TransportContextValue | null>(null);
 
 export function TransportProvider({ children, host, restoreClient }: { children: ReactNode; host?: HostIdentity; restoreClient?: boolean }) {
-  const { connect, disconnect } = useTransport(host, restoreClient);
+  const { connect, disconnect, controlTransfer } = useTransport(host, restoreClient);
   const [connectOpen, setConnectOpen] = useState(false);
   const [incomingInvitation,setIncomingInvitation]=useState<Invitation>();
   useEffect(()=>{
@@ -55,13 +56,14 @@ export function TransportProvider({ children, host, restoreClient }: { children:
     () => ({
       connect,
       disconnect,
+      controlTransfer,
       connectOpen,
       incomingInvitation,
       openConnect: () => { if (!host) setConnectOpen(true); },
       closeConnect: () => { setConnectOpen(false); setIncomingInvitation(undefined); },
       host,
     }),
-    [connect, disconnect, connectOpen, host, incomingInvitation],
+    [connect, disconnect, controlTransfer, connectOpen, host, incomingInvitation],
   );
 
   return <TransportContext.Provider value={value}>{children}</TransportContext.Provider>;

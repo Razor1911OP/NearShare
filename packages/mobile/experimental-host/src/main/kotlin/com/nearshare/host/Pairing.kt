@@ -18,6 +18,7 @@ internal class Pairing(
     private val opaque: OpaqueProvider? = null,
     initialPrivate: Boolean = false,
     private val ownAddresses: Set<String> = emptySet(),
+    private val names: DeviceNames? = null,
 ) {
     data class Device(val id: String, val name: String)
     data class Invitation(val code: String, val expiresAt: Long)
@@ -176,8 +177,9 @@ internal class Pairing(
         if (approvals.size + grants.size >= 128) return Result(429, "This host has too many active sessions.")
         attempts.remove(ip)
         regenerate()
-        if (!approvalRequired) return admit(device, time, wire)
-        val pending = Pending(secret(), device, time + 300_000)
+        val named = names?.name(device) ?: device
+        if (!approvalRequired) return admit(named, time, wire)
+        val pending = Pending(secret(), named, time + 300_000)
         approvals[pending.id] = Approval(pending, wire = wire)
         record("join-pending", device.id)
         return Result(202, waiting = pending)
@@ -225,6 +227,7 @@ internal class Pairing(
         val grant = Grant(secret(), device, time + 43_200_000, wire)
         grants.entries.removeIf { it.value.device.id == device.id }
         grants[grant.token] = grant
+        names?.seen(device.id)
         record("join-approved", device.id)
         return Result(200, grant = grant)
     }

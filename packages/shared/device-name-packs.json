@@ -1,0 +1,22 @@
+{
+  "heroic": [
+    "Alloy Lanternsmith", "Amber Rampart", "Anvil Finch", "Arcbolt Weaver",
+    "Aster Shieldwright", "Beacon Tern", "Beryl Wayfinder", "Brass Horizon",
+    "Bronze Tidemender", "Cairnwing Pilot", "Cinder Courier", "Cloudrail Ranger",
+    "Cobalt Page", "Copper Lanternhand", "Crosswind Mason", "Dawn Circuit",
+    "Dune Quiver", "Echo Locksmith", "Ember Loom", "Farstar Cartographer",
+    "Fernquake Keeper", "Flintwave Runner", "Flux Bellkeeper", "Frostgear Warden",
+    "Gale Riveter", "Glass Orchard", "Granite Skylark", "Harbor Arc",
+    "Hearth Comet", "Highrail Hound", "Indigo Current", "Ion Tinker",
+    "Jade Switchback", "Juniper Gyro", "Kite Ember", "Lattice Lancer",
+    "Lava Dial", "Lumen Switch", "Marble Thicket", "Mist Torque",
+    "Moonbrick Voyager", "Mosslight Herald", "Nacre Scout", "Nightglass Harrier",
+    "Nimbus Farrier", "Obsidian Loom", "Ochre Signal", "Opal Compass",
+    "Paper Thunder", "Pewter Starling", "Pinewire Rider", "Quartz Dovetail",
+    "Rainforge Mender", "Relay Heron", "Rift Glider", "Saffron Boltwright",
+    "Saltglass Seeker", "Sandcoil Pilot", "Scarlet Tuner", "Slate Motorkite",
+    "Softsteel Falcon", "Suncoil Artisan", "Vellum Striker", "Zephyr Lock"
+  ],
+  "planets": ["Mercury", "Venus", "Earth", "Mars", "Jupiter", "Saturn", "Uranus", "Neptune", "Ceres", "Eris", "Haumea", "Makemake"],
+  "animals": ["Axolotl", "Badger", "Capybara", "Dolphin", "Ermine", "Fennec", "Gecko", "Heron", "Ibis", "Jaguar", "Kiwi", "Lynx", "Marten", "Otter", "Puffin", "Quokka", "Raven", "Stoat", "Tapir", "Wombat"]
+}

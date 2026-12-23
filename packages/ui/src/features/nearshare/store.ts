@@ -4,6 +4,7 @@ import type { ClipItem, ConnectionStatus, Device, Note, Transfer } from "./types
 import type { HostClipboardItem, HostDevice, HostUpload } from "./protocol";
 import { toDevice, toTransfer } from "./protocol";
 import type { StagedFile } from "./upload";
+import type { HostTransferProgress } from "@nearshare/shared/protocol";
 
 /** Wired by useTransport once a live socket exists. */
 export interface TransportBridge {
@@ -26,6 +27,7 @@ interface NearShareState {
   devices: Device[];
   uploads: HostUpload[];
   transfers: Transfer[];
+  liveTransfers: HostTransferProgress[];
   notes: Note[];
   clips: ClipItem[];
   activeDeviceId: string | null;
@@ -75,7 +77,7 @@ export const useNearShare = create<NearShareState>((set, get) => ({
   latencyMs: 0,
 
   devices: [],
-  uploads: [], transfers: [],
+  uploads: [], transfers: [], liveTransfers: [],
   notes: [],
   clips: [],
   activeDeviceId: null,
@@ -129,13 +131,13 @@ export const useNearShare = create<NearShareState>((set, get) => ({
   setLatency: (ms) => set({ latencyMs: ms }),
 
   goLive: () =>
-    set({ live: true, devices: [], uploads: [], transfers: [], notes: [], clips: [], activeDeviceId: null }),
+    set({ live: true, devices: [], uploads: [], transfers: [], liveTransfers: [], notes: [], clips: [], activeDeviceId: null }),
   goOffline: () =>
     set({
       live: false,
       status: "offline",
       devices: [],
-      uploads: [], transfers: [],
+      uploads: [], transfers: [], liveTransfers: [],
       notes: [],
       clips: [],
       activeDeviceId: null,

@@ -40,6 +40,7 @@ import { Pill, Skeleton } from "../shell/app-frame";
 import { inboxAction, nativeInbox } from "./direct";
 import { saveTransferFile } from "./save-file";
 import { useTransportContext } from "../nearshare/transport-provider";
+import { hostFetch } from "../nearshare/use-transport";
 
 const categories: [string, LucideIcon, RegExp][] = [
   ["Images", FileImage, /\.(png|jpe?g|heic|webp|bmp|gif|avif)$/i],
@@ -429,10 +430,10 @@ export function FileInbox({
           next,
         };
         if (host) {
-          const result = await fetch("/api/admin/inbox", {
+          const result = await hostFetch(host.token, "/api/admin/inbox", {
             method: "POST",
             redirect: "error",
-            headers: { Authorization: "Bearer " + host.token, "Content-Type": "application/json" },
+            headers: { "Content-Type": "application/json" },
             body: JSON.stringify(input),
           });
           if (!result.ok) throw Error((await result.json()).error);
@@ -836,6 +837,12 @@ export function FileInbox({
                   </button>
                 )}
                 {selected[0].local && <button onClick={() => promptFor("Rename")}>Rename</button>}
+                {useNearShare.getState().liveTransfers.some((row) => row.state !== "cancelled" && row.state !== "abandoned") &&
+                  <button onClick={() => {
+                    const summary = document.getElementById("live-transfer-summary");
+                    summary?.focus({ preventScroll: true });
+                    summary?.scrollIntoView({ block: "start" });
+                  }}>View live transfer</button>}
               </>
             )}
             {selected.every((r) => r.local) && (

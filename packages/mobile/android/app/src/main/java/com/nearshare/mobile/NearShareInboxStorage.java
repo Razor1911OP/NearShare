@@ -123,6 +123,18 @@ public final class NearShareInboxStorage extends Plugin {
 
     void end(String id) { synchronized (NearShareInboxStorage.class) { incoming.remove(id); } }
 
+    static boolean isReceiving(String id) {
+        synchronized (NearShareInboxStorage.class) { return incoming.contains(id); }
+    }
+
+    static boolean lockCleanup(String id) {
+        synchronized (NearShareInboxStorage.class) { return incoming.add(id); }
+    }
+
+    static void unlockCleanup(String id) {
+        synchronized (NearShareInboxStorage.class) { incoming.remove(id); }
+    }
+
     private boolean writable(Uri tree) {
         return persistedFlags(tree) == (READ | WRITE);
     }

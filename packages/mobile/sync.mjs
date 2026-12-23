@@ -10,7 +10,8 @@ const ui = new URL("../ui/", import.meta.url);
 const uiRequire = createRequire(new URL("package.json", ui));
 execFileSync(process.execPath, [uiRequire.resolve("next/dist/bin/next"), "build"], {
   cwd: fileURLToPath(ui),
-  env: { ...process.env, NEARSHARE_UI_CLIENT_ONLY: "1" },
+  env: { ...process.env, NEARSHARE_UI_CLIENT_ONLY: "1",
+    NEXT_PUBLIC_NEARSHARE_ANDROID_HOST_UI: platform === "android" && process.argv.includes("--host-preview") ? "1" : "0" },
   stdio: "inherit",
 });
 const require = createRequire(import.meta.url);

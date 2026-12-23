@@ -24,7 +24,7 @@ final class AndroidOpaqueProvider implements OpaqueProvider {
         if (!JavaScriptSandbox.isSupported()) throw new IllegalStateException("Android Private hosting needs an updated WebView.");
         var connecting = JavaScriptSandbox.createConnectedInstanceAsync(context.getApplicationContext());
         try {
-            sandbox = connecting.get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            sandbox = connecting.get(20, TimeUnit.SECONDS);
         } catch (Exception error) {
             connecting.cancel(true);
             throw error;

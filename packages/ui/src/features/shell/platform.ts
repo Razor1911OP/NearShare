@@ -2,7 +2,7 @@ export type DiscoveredHost = { name: string; url: string };
 export type DesktopRole = {
   hosting: boolean;
   lastRole?: "host" | "join";
-  identity?: { token: string; id: string };
+  identity?: { token: string; id: string; base?: string };
 };
 export type StorageStatus = {
   path: string; label: string; free?: number; total?: number; fileSystem?: string;

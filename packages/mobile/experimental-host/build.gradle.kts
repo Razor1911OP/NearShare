@@ -16,3 +16,4 @@ dependencies {
 
 kotlin { jvmToolchain(21) }
 application { mainClass.set("com.nearshare.host.MainKt") }
+tasks.processResources { from(projectDir.resolve("../../shared/device-name-packs.json")) }

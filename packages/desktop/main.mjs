@@ -27,6 +27,7 @@ let window;
 let tray;
 let quitting = false;
 let historyDatabase;
+let stopInboxMaintenance;
 
 const windowsChrome = process.platform === "win32" ? {
   titleBarStyle: "hidden", titleBarOverlay: { color: "#00000000", symbolColor: "#64748b", height: 48 },
@@ -64,6 +65,7 @@ function announceRole(config) {
 }
 
 function setRoleStorage(origin, options) {
+  stopInboxMaintenance?.();
   ipcMain.removeHandler("nearshare:storage");
   ipcMain.removeHandler("nearshare:inbox");
   const storage = registerStorage({
@@ -71,7 +73,7 @@ function setRoleStorage(origin, options) {
     defaultFolder: join(app.getPath("downloads"), "NearShare"), ...options,
   });
   if (!options?.adminToken) clientStorage = storage;
-  registerInbox({ origin, requireLocalWindow, storage, adminToken: options?.adminToken, hostOrigin: options?.hostOrigin });
+  stopInboxMaintenance = registerInbox({ origin, requireLocalWindow, storage, adminToken: options?.adminToken, hostOrigin: options?.hostOrigin });
   return storage;
 }
 
@@ -304,7 +306,7 @@ function registerHistory(origin) {
   // The loopback Join server uses a different port after relaunch. Keep only
   // non-secret display preferences here, independent of the per-origin vault.
   const preferencePath = join(app.getPath("userData"), "appearance.json");
-  const keys = ["ns-inbox-prefs","ns-theme","ns-accent","ns-contrast","ns-direct","ns-style","ns-effects"];
+  const keys = ["ns-inbox-prefs","ns-theme","ns-accent","ns-contrast","ns-direct","ns-style","ns-effects","ns-waves"];
   let saving = Promise.resolve();
   ipcMain.handle("nearshare:preferences",async(event,changes)=>{
     requireLocalWindow(event,origin);

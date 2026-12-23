@@ -5,7 +5,8 @@ import { ArrowDownLeft, ArrowUpRight, History, X } from "lucide-react";
 import { toast } from "sonner";
 import { Pill, Skeleton } from "../shell/app-frame";
 import { Action } from "@/components/ns/action";
-import { formatBytes } from "../nearshare/store";
+import { formatBytes, useNearShare } from "../nearshare/store";
+import { LiveTransferRows } from "../transfers/live-transfer";
 import { deleteHistoryEntry, loadHistory, setHistoryPreferences, useHistory, type HistoryEntry, type HistoryStatus } from "./history";
 
 const statuses: HistoryStatus[] = ["Queued", "Sending", "Paused", "Completed", "Failed", "Cancelled"];
@@ -23,6 +24,7 @@ export function HistoryPanel({ onResend, onDownload, onReveal, onLocate }: {
   onLocate?: (entry: HistoryEntry, index: number) => Promise<void>;
 }) {
   const { entries, preferences, state, error } = useHistory();
+  const live = useNearShare((value) => value.liveTransfers);
   const [direction, setDirection] = useState<typeof directions[number]>("All");
   const [search, setSearch] = useState("");
   const [device, setDevice] = useState("");
@@ -69,6 +71,10 @@ export function HistoryPanel({ onResend, onDownload, onReveal, onLocate }: {
       <History aria-hidden className="size-6 shrink-0 text-primary" />
       <h2 id="history-title" className="text-xl font-semibold">File history</h2>
     </div>
+    {live.some((item) => item.state !== "cancelled") && <div>
+      <h3 className="mb-2 text-sm font-semibold">Live and resumable transfers</h3>
+      <LiveTransferRows transfers={live.filter((item) => item.state !== "cancelled")} />
+    </div>}
     {state === "loading" && <Skeleton />}
     {state === "error" && <div role="alert" className="space-y-2">
       <p className="text-sm text-destructive">{error || "History storage is unavailable."}</p>

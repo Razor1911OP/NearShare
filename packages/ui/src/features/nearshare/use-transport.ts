@@ -1,7 +1,7 @@
 import { authorizedFetch, checkClientSession, clientSession, openClientSocket, restoreClientSession, saveClientSession, type ClientSession } from "./client-session";
 import type { PairResult } from "@nearshare/shared/private-join";
 import { socketReplacedCode, socketReplacedReason } from "@nearshare/shared/socket";
-import { controlUpload } from "../transfers/transfer-controls";
+import { controlUpload, stopUpload } from "../transfers/transfer-controls";
 import { canDirect, receiveDirect, showProgress } from "../transfers/direct";
 import { Capacitor } from "@capacitor/core";
 import { newId } from './identity';
@@ -20,17 +20,20 @@ import { uploadFiles, type StagedFile } from "@nearshare/shared/upload";
 import type { Note } from "./types";
 import { clearHistoryOnLeave, historyFromUploads, saveHistory, type HistoryEntry } from "../history/history";
 import { safePath } from "@nearshare/shared/paths";
+import { hostBaseFor } from "./native-host";
+import type { HostTransferProgress } from "@nearshare/shared/protocol";
 
 /**
  * Live connection to a NearShare host: pairing, signalling socket,
  * clipboard sync and resumable uploads.
  */
-export type HostIdentity = { token: string; id: string };
+export type HostIdentity = { token: string; id: string; base?: string };
 const unconfirmedPrivateSession = "The host could not confirm this Private session. Enter a fresh pairing code to reconnect.";
 
 export function hostFetch(token: string, path: string, init: RequestInit = {}) {
-  const url = new URL(path, window.location.origin);
-  if (url.origin !== window.location.origin) throw new Error("The host identity can only be used locally.");
+  const origin = hostBaseFor(token) || window.location.origin;
+  const url = new URL(path, origin);
+  if (url.origin !== origin) throw new Error("The host identity can only be used locally.");
   const headers = new Headers(init.headers);
   headers.set("Authorization", `Bearer ${token}`);
   return fetch(url, { ...init, headers, redirect: "error", cache: "no-store" });
@@ -43,12 +46,14 @@ export function useTransport(host?: HostIdentity, restoreClient = true) {
   const socketCodec = useRef<ReturnType<typeof openClientSocket>["codec"]>(null);
   const retryRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pingRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const latestTransfers = useRef<HostTransferProgress[]>([]);
+  const frame = useRef(0);
   const manualClose = useRef(false);
   const cancelReconnect = useCallback(() => {
     if (retryRef.current !== null) clearTimeout(retryRef.current);
     retryRef.current = null;
   }, []);
-  const connectionBase = useCallback(() => hostToken ? "" : getServerBase(), [hostToken]);
+  const connectionBase = useCallback(() => hostToken ? hostBaseFor(hostToken) : getServerBase(), [hostToken]);
   const request = useCallback((path: string, init?: RequestInit) => {
     return hostToken ? hostFetch(hostToken, path, init) : authorizedFetch(getServerBase(), path, init);
   }, [hostToken]);
@@ -118,6 +123,8 @@ export function useTransport(host?: HostIdentity, restoreClient = true) {
       socketRef.current = null;
       const s = useNearShare.getState();
       if (manualClose.current) return;
+      latestTransfers.current = s.liveTransfers.map((item) => ({ ...item, state: "waiting", speed: 0, instantaneous: 0, eta: null }));
+      useNearShare.setState({ liveTransfers: latestTransfers.current });
       if (event.code === socketReplacedCode || (event.code === 1008 && event.reason === socketReplacedReason)) {
         s.goOffline();
         s.setStatus("denied", "This session is open in another NearShare window. Reload to use it here.");
@@ -182,6 +189,17 @@ export function useTransport(host?: HostIdentity, restoreClient = true) {
           break;
         case "direct-progress":
           if(hostToken)showProgress(msg);
+          break;
+        case "transfer-progress":
+          latestTransfers.current = msg.transfers ?? [];
+          for (const remote of latestTransfers.current) if (remote.senderId === store.selfId && (remote.state === "paused" || remote.state === "cancelled")) {
+            const local = store.transfers.find((item) => item.uploadId === remote.id && item.state === "active");
+            if (local) stopUpload(local.id, remote.state === "paused" ? "pause" : "cancel");
+          }
+          if (!frame.current) frame.current = requestAnimationFrame(() => {
+            frame.current = 0;
+            useNearShare.setState({ liveTransfers: latestTransfers.current });
+          });
           break;
         case "devices":
         case "device-paired":
@@ -327,7 +345,7 @@ export function useTransport(host?: HostIdentity, restoreClient = true) {
           ...(destinationId ? { targetId: destinationId } : {}),
           ...(recoveryId ? { recovery: { uploadId: recoveryId } } : {}),
           onSession: (id,direct) => {
-            useNearShare.getState().patchTransfer(localId,{direct,phase:"sending"});
+            useNearShare.getState().patchTransfer(localId,{direct,phase:"sending",uploadId:id});
             const previous = record.id;
             record = { ...record, id, status: "Sending", resumable: true };
             void saveHistory([record], previous);
@@ -363,6 +381,10 @@ export function useTransport(host?: HostIdentity, restoreClient = true) {
       } catch (err) {
         if(controller.signal.aborted){
           const paused = controller.signal.reason === "pause";
+          if (record.resumable) void request(apiUrl("/api/upload/session/" + record.id + "/control", base), {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ state: paused ? "paused" : "cancelled" }),
+          }).catch(() => {});
           await saveHistory([{ ...record, status: paused?"Paused":"Cancelled", finishedAt: Date.now() }]);
           useNearShare.getState().patchTransfer(localId,{state:paused?"paused":"cancelled",speedMbps:0});
           toast(paused?"Paused. Send the same selection to resume.":"Transfer cancelled");
@@ -383,7 +405,7 @@ export function useTransport(host?: HostIdentity, restoreClient = true) {
         finishNativeTransfer();
       }
     },
-    [connectionBase, hostToken, send],
+    [connectionBase, hostToken, request, send],
   );
 
   const syncClipboard = useCallback(async (value: string) => {
@@ -495,7 +517,7 @@ export function useTransport(host?: HostIdentity, restoreClient = true) {
     let active = true;
     void (async () => {
       if (hostToken && hostId) {
-        activate({ base: "", token: hostToken, id: hostId, name: "This device (Host)", expiresAt: Number.MAX_SAFE_INTEGER });
+        activate({ base: hostBaseFor(hostToken), token: hostToken, id: hostId, name: "This device (Host)", expiresAt: Number.MAX_SAFE_INTEGER });
         return;
       }
       if (!restoreClient) return;
@@ -522,6 +544,8 @@ export function useTransport(host?: HostIdentity, restoreClient = true) {
     return () => {
       active = false;
       manualClose.current = true;
+      if (frame.current) cancelAnimationFrame(frame.current);
+      frame.current = 0;
       cancelReconnect();
       socketRef.current?.close();
     };
@@ -544,6 +568,12 @@ export function useTransport(host?: HostIdentity, restoreClient = true) {
     };
   }, [connectionBase]);
 
-  return { connect, disconnect };
+  const controlTransfer = useCallback(async (id: string, state: "paused" | "cancelled") => {
+    const response = await request(apiUrl("/api/upload/session/" + encodeURIComponent(id) + "/control", connectionBase()), {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ state }),
+    });
+    if (!response.ok) throw Error("Could not change this transfer.");
+  }, [connectionBase, request]);
+  return { connect, disconnect, controlTransfer };
 }
 

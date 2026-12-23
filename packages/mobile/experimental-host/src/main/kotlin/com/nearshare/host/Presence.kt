@@ -19,7 +19,8 @@ import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
-internal class Presence(private val pairing: Pairing, private val name: String, private val nativeInbox: Boolean = false) {
+internal class Presence(private val pairing: Pairing, private val name: String, private val nativeInbox: Boolean = false,
+                        private val names: DeviceNames? = null) {
     data class Identity(val device: Pairing.Device, val grant: Pairing.Grant? = null) {
         val id get() = device.id
         val host get() = grant == null
@@ -38,12 +39,13 @@ internal class Presence(private val pairing: Pairing, private val name: String, 
     fun capable(id: String) = (nativeInbox && id == hostDevice.id) || peers[id]?.direct == true
     fun privateEnabled() = pairing.privateEnabled
     fun online(id: String) = peers.containsKey(id)
-    fun client(token: String) = pairing.session(token)?.let { Identity(it.device, it) }
+    fun onlineIds() = peers.keys.toSet()
+    fun client(token: String) = pairing.session(token)?.let { Identity(it.device.copy(name = names?.get(it.device.id) ?: it.device.name), it) }
     fun current(identity: Identity) = identity.grant?.let { pairing.session(it.token) != null } ?: true
 
     private fun device(device: Pairing.Device) = buildJsonObject {
         put("id", device.id)
-        put("name", device.name)
+        put("name", names?.get(device.id) ?: device.name)
         put("kind", if (device.id == hostDevice.id && !nativeInbox) "desktop" else "phone")
         put("os", if (device.id == hostDevice.id) "NearShare host" else "Paired")
         put("link", "LAN")
@@ -54,8 +56,14 @@ internal class Presence(private val pairing: Pairing, private val name: String, 
 
     fun roster() = buildJsonArray {
         add(device(hostDevice))
-        pairing.snapshot().devices.forEach { add(device(it)) }
+        val current = pairing.snapshot().devices.associateBy(Pairing.Device::id).toMutableMap()
+        names?.roster()?.forEach { row -> row.text("id")?.let { id ->
+            current.putIfAbsent(id, Pairing.Device(id, row.text("name").orEmpty()))
+        } }
+        current.values.forEach { add(device(it)) }
     }
+
+    fun publishRoster() = publish(event("devices", "devices" to roster()))
 
     fun send(id: String, value: JsonObject) {
         val peer = peers[id] ?: return
@@ -104,6 +112,7 @@ internal class Presence(private val pairing: Pairing, private val name: String, 
             return
         }
         val peer = Peer(identity, socket, wire)
+        if (!identity.host) names?.seen(identity.id)
         val previous = peers.put(identity.id, peer)
         previous?.socket?.close(CloseReason(4001.toShort(), "A newer connection signed in"))
         val expiry = identity.grant?.let { grant -> socket.launch {
@@ -138,7 +147,10 @@ internal class Presence(private val pairing: Pairing, private val name: String, 
             }
         } finally {
             expiry?.cancel()
-            if (peers.remove(identity.id, peer) && !identity.host) publish(notice("device-offline", identity.device))
+            if (peers.remove(identity.id, peer) && !identity.host) {
+                names?.seen(identity.id)
+                publish(notice("device-offline", identity.device))
+            }
         }
     }
 

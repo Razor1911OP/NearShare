@@ -1,9 +1,10 @@
 import { apiUrl, getServerBase } from "./server-url";
 import { authorizedFetch } from "./client-session";
+import { hostBaseFor } from "./native-host";
 export type { StagedFile } from "@nearshare/shared/upload";
 
 export async function downloadUrl(uploadId: string, relativePath: string, hostToken?: string) {
-  const base = hostToken ? "" : getServerBase();
+  const base = hostToken ? hostBaseFor(hostToken) : getServerBase();
   const route = apiUrl("/api/download-ticket", base);
   const options: RequestInit = {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ uploadId, relativePath }),

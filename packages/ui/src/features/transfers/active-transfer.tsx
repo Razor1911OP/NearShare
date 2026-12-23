@@ -6,6 +6,7 @@ import { ProgressBar } from "@/components/ns/meters";
 import { etaFor, formatBytes, useNearShare } from "../nearshare/store";
 import type { Transfer } from "../nearshare/types";
 import { canStopUpload, stopUpload } from "./transfer-controls";
+import { LiveTransferRows, shortFileName } from "./live-transfer";
 
 const labels = {
   queued: "Starting",
@@ -17,9 +18,7 @@ const labels = {
 const status = (transfer: Transfer) =>
   transfer.phase ? labels[transfer.phase] : transfer.direction === "in" ? "Receiving" : "Sending";
 
-export function compactFileName(name: string) {
-  return name.length > 48 ? name.slice(0, 27) + "…" + name.slice(-19) : name;
-}
+export const compactFileName = shortFileName;
 
 export function ActiveTransfer() {
   const active = useNearShare(
@@ -27,7 +26,11 @@ export function ActiveTransfer() {
   );
   const [expanded,setExpanded]=useState(false);
   const detailsId=useId();
-  if (!active.length) return null;
+  const progressRows = useNearShare((state) => state.liveTransfers);
+  const remote = progressRows.filter((row) => row.state !== "cancelled" && row.state !== "abandoned" && !active.some((item) => item.uploadId === row.id));
+  if (!active.length) return remote.length ? <section id="live-transfer-summary" className="ns-active-transfer" aria-label="Active transfers" tabIndex={-1}>
+    <LiveTransferRows transfers={remote.slice(0, 3)} />
+  </section> : null;
   const bytes = active.reduce((n, row) => n + row.bytes, 0);
   const progress =
     bytes === 0 ? 0 : active.reduce((n, row) => n + row.bytes * row.progress, 0) / bytes;
@@ -38,7 +41,7 @@ export function ActiveTransfer() {
   const speed = active.reduce((n, row) => n + row.speedMbps, 0);
   const totalFiles = active.reduce((n, row) => n + (row.fileCount ?? row.files?.length ?? 1), 0);
   return (
-    <section className="ns-active-transfer" aria-label="Active transfers">
+    <section id="live-transfer-summary" tabIndex={-1} className="ns-active-transfer" aria-label="Active transfers">
       <button type="button" className="ns-transfer-toggle" aria-expanded={expanded} aria-controls={detailsId} onClick={()=>setExpanded(!expanded)}>
         <span className="grid size-9 shrink-0 place-items-center rounded-full bg-primary-soft text-primary">
           {active[0]?.direction === "out" ? (
@@ -106,6 +109,7 @@ export function ActiveTransfer() {
           </li>
         ))}
       </ul>
+      {remote.length > 0 && <div className="mt-2"><LiveTransferRows transfers={remote.slice(0, 3)} /></div>}
     </section>
   );
 }

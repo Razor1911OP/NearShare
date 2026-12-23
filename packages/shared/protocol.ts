@@ -2,6 +2,7 @@
 export interface HostDevice {
   id: string;
   name: string;
+  kind?: "laptop" | "phone" | "tablet" | "desktop" | "watch" | "iot";
   online: boolean;
   trusted: boolean;
   uploads?: number;
@@ -43,7 +44,25 @@ export interface HostClipboardItem {
   at?: string;
 }
 
+export type HostTransferProgress = {
+  id: string;
+  senderId: string;
+  targetId: string;
+  name: string;
+  total: number;
+  done: number;
+  speed: number;
+  instantaneous: number;
+  eta: number | null;
+  state: "active" | "stalled" | "waiting" | "paused" | "verifying" | "abandoned" | "cancelled";
+  lastActivity: number;
+  direct?: boolean;
+  private?: boolean;
+  files: { name: string; path: string; bytes: number; chunks: number; totalChunks: number }[];
+};
+
 export type HostMessage = {
+  transfers?: HostTransferProgress[];
   uploadId?: string; senderId?:string; name?:string; total?:number; received?:number; private?:boolean;
   type: string;
   host?: { id: string; name: string };

@@ -3,7 +3,7 @@ apply plugin: 'com.android.application'
 def hostAssets = layout.buildDirectory.dir('generated/nearshareHostAssets')
 def mobileDir = rootProject.projectDir.parentFile
 def workspace = mobileDir.parentFile.parentFile
-def bundleDebugHostOpaque = tasks.register('bundleDebugHostOpaque', Exec) {
+def bundleHostOpaque = tasks.register('bundleHostOpaque', Exec) {
     def bundle = hostAssets.map { it.file('host-opaque.nearsharejs') }
     inputs.files(
         new File(mobileDir, 'build-host-opaque.mjs'),
@@ -22,11 +22,12 @@ android {
     namespace = "com.nearshare.mobile"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
+        buildConfigField 'boolean', 'HOST_UI_ENABLED', providers.gradleProperty('nearshareHostPreview').map { it == 'true' ? 'true' : 'false' }.getOrElse('false')
         applicationId "com.nearshare.mobile"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 15
-        versionName "0.4.1-preview.6"
+        versionCode 16
+        versionName "0.4.1-preview.7"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -40,12 +41,13 @@ android {
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
     }
-    sourceSets.debug.assets.srcDir(hostAssets)
+    buildFeatures.buildConfig = true
+    sourceSets.main.assets.srcDir(hostAssets)
     androidResources.noCompress += 'nearsharejs'
 }
 
 tasks.configureEach {
-    if (name == 'mergeDebugAssets') dependsOn(bundleDebugHostOpaque)
+    if (name == 'mergeDebugAssets' || name == 'mergeReleaseAssets') dependsOn(bundleHostOpaque)
 }
 repositories {
     flatDir{
@@ -54,8 +56,8 @@ repositories {
 }
 
 dependencies {
-    debugImplementation project(':host-engine')
-    debugImplementation 'androidx.javascriptengine:javascriptengine:1.1.1'
+    implementation project(':host-engine')
+    implementation 'androidx.javascriptengine:javascriptengine:1.1.1'
     implementation fileTree(include: ['*.jar'], dir: 'libs')
     implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"

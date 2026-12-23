@@ -1,12 +1,13 @@
 {
   "name": "@nearshare/shared",
-  "version": "0.4.1-preview.6",
+  "version": "0.4.1-preview.7",
   "type": "module",
   "private": true,
   "exports": {
     "./upload": "./upload.ts",
     "./paths": "./paths.mjs",
     "./protocol": "./protocol.ts",
+    "./device-name-packs": "./device-name-packs.json",
     "./socket": "./socket.mjs",
     "./private-pairing": "./private-pairing.mjs",
     "./private-pairing-server": "./private-pairing-server.mjs",

@@ -78,10 +78,22 @@ internal fun Route.transfers(store: SessionStore, presence: Presence, activity: 
         val session = upload(call.parameters["id"])
         owns(session, sender)
         val hashes = call.requiredJson(1024 * 1024L).array("sha256s").map { (it as? JsonPrimitive)?.content.orEmpty() }
-        val record = withContext(Dispatchers.IO) { session.finish(sender, hashes) }
+        val record = withContext(Dispatchers.IO) {
+            session.verifying = true
+            try { session.finish(sender, hashes) } finally { session.verifying = false }
+        }
         val done = event("files-received", "upload" to record)
         (setOf(presence.localIdentity.id, sender.id, session.target)).forEach { presence.send(it, done) }
         call.json(200, buildJsonObject { put("ok", true); put("upload", record) })
+    } }
+    post("/api/upload/session/{id}/control") { call.transfer {
+        val sender = actor(call)
+        val session = upload(call.parameters["id"])
+        owns(session, sender)
+        val state = call.requiredJson().text("state")
+        if (state !in setOf("paused", "cancelled")) throw TransferProblem(400, "Choose Pause or Cancel.")
+        withContext(Dispatchers.IO) { session.control(sender, requireNotNull(state)) }
+        call.ok()
     } }
     get("/api/history") { call.transfer {
         val viewer = actor(call)

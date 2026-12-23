@@ -19,7 +19,7 @@ const scopes = ["send", "receive", "notes", "clipboard"];
 const sessionDuration = 12 * 60 * 60_000;
 const pendingDuration = 5 * 60_000;
 
-export function createPairing(instance, onAudit, { initialApproval, initialPrivatePairing }) {
+export function createPairing(instance, onAudit, { initialApproval, initialPrivatePairing, nameDevice = (device) => device, onGrant = () => {} }) {
   const adminToken = secret();
   const ttl = bounded(process.env.NEARSHARE_PAIRING_TTL_MS, 120_000, 100, 900_000);
   const limit = bounded(process.env.NEARSHARE_PAIRING_FAILURES, 5, 2, 20);
@@ -84,12 +84,17 @@ export function createPairing(instance, onAudit, { initialApproval, initialPriva
   }
 
   function grant(device, extra = {}) {
+    for (const [key, session] of clients) if (session.device.id === device.id) {
+      session.revoked.abort();
+      clients.delete(key);
+    }
     const token = secret();
     const session = {
       device, expiresAt: Date.now() + sessionDuration, role: "client", scopes, ...extra,
       revoked: new AbortController(),
     };
     clients.set(digest(token).toString("hex"), session);
+    onGrant(device);
     return { token, expiresAt: session.expiresAt, role: session.role, scopes };
   }
 
@@ -128,6 +133,7 @@ export function createPairing(instance, onAudit, { initialApproval, initialPriva
     if (approval && pending.size >= 64) return { status: 503, error: "The host has too many pending requests." };
     attempts.delete(ip);
     regenerate();
+    device = nameDevice(device);
     if (!approval) {
       record("join-approved", { ip, deviceId: device.id });
       return { status: 200, ...grant(device, { privateKey }) };

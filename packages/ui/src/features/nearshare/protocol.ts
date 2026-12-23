@@ -23,7 +23,7 @@ export function toDevice(d: HostDevice, latencyMs: number): Device {
   return {
     id: d.id,
     name: d.name,
-    kind: inferKind(d.name),
+    kind: d.kind ?? inferKind(d.name),
     os: d.online ? "Paired" : "Last seen offline",
     status: d.online ? "online" : "offline",
     latencyMs,

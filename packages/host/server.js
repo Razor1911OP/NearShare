@@ -23,6 +23,9 @@ import { fileURLToPath } from "node:url";
 import net from "node:net";
 import dgram from "node:dgram";
 import { execFile } from "node:child_process";
+import { DAY, recordBytes, transferProgress } from "./transfer-state.mjs";
+import { nameStyles, openDeviceNames } from "./device-names.mjs";
+import { openPartialCleanup } from "./partial-cleanup.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -39,20 +42,24 @@ const DIST_DIR = path.resolve(process.env.NEARSHARE_UI_DIR || path.join(PROJECT_
 const INBOX_DIR = path.resolve(process.env.NEARSHARE_INBOX || path.join(PROJECT_ROOT, "shared-inbox"));
 const HOST_PREFERENCES = path.join(INBOX_DIR, ".nearshare-host-preferences.json");
 const MAX_FILE_BYTES = Number.parseInt(
-  process.env.MAX_FILE_SIZE_BYTES || String(2 * 1024 * 1024 * 1024),
+  process.env.MAX_FILE_SIZE_BYTES || String(1024 ** 4),
   10,
 );
 
 const serverDeviceId = crypto.randomUUID();
 const serverDeviceName =
   process.env.DEVICE_NAME || os.hostname() || "NearShare Host";
+const deviceNames = openDeviceNames(path.join(INBOX_DIR, ".nearshare-device-names.json"), {
+  reserved: [serverDeviceName, "This device (Host)"],
+});
 const preferences = await readHostPreferences();
 const privatePairing = preferences.privatePairing || process.env.NEARSHARE_REQUIRE_PRIVATE === "1" ||
   (process.env.NODE_ENV === "test" && process.env.NEARSHARE_TEST_PRIVATE_PAIRING === "1")
   ? await createPrivatePairing()
   : null;
 const pairing = createPairing(serverDeviceId, (entry) => fastify.log.info(entry, "Pairing audit"), {
-  initialApproval: preferences.approval, initialPrivatePairing: privatePairing,
+  initialApproval: preferences.approval, initialPrivatePairing: privatePairing, nameDevice: deviceNames.identify,
+  onGrant(device) { deviceNames.seen(device.id); if (!pairedDevices.has(device.id)) pairedDevices.set(device.id, { ...device, online: false, trusted: true }); },
 });
 let latestClipboard = null;
 
@@ -84,7 +91,7 @@ function writeHostPreferences(preferences) {
 // ── Fastify instance ──────────────────────────────────────────────────────────
 const fastify = Fastify({
   logger: { level: process.env.LOG_LEVEL || "info" },
-  bodyLimit: MAX_FILE_BYTES,
+  bodyLimit: 8 * 1024 * 1024 + privateRecordOverhead,
 });
 
 await fs.promises.mkdir(DIST_DIR, { recursive: true });
@@ -107,9 +114,26 @@ registerPrivateHttp(fastify);
 
 // ── In-memory state ───────────────────────────────────────────────────────────
 const pairedDevices = new Map();
+deviceNames.prune(() => false);
+for (const device of deviceNames.list()) pairedDevices.set(device.id, {
+  id: device.id, name: device.name, kind: device.kind, lastSeenAt: new Date(device.lastSeen).toISOString(), trusted: true, online: false,
+});
 const sockets = new Map();
 const uploadHistory = [];
 const resumableSessions = new Map();
+const partialCleanup = openPartialCleanup(INBOX_DIR, {
+  sessions: resumableSessions,
+  protectedSession: (session) => session.cleaning || finalizing.has(session.uploadId) ||
+    [...chunkWrites.keys()].some((file) => file.startsWith(session.chunksRoot + path.sep)),
+  lock(session) {
+    if (session.cleaning || finalizing.has(session.uploadId) ||
+        [...chunkWrites.keys()].some((file) => file.startsWith(session.chunksRoot + path.sep))) return false;
+    session.cleaning = true;
+    return true;
+  },
+  forget: (id) => { resumableSessions.delete(id); scheduleTransferProgress(); },
+  report: (message, err) => fastify.log.warn({ err }, message),
+});
 const serverStartedAt = new Date().toISOString();
 const diagnosticHits = [];
 const clientErrors = [];
@@ -147,6 +171,7 @@ const clientApiScopes = new Map([
   ["GET /api/upload/session/:uploadId", "send"],
   ["PUT /api/upload/session/:uploadId/chunk", "send"],
   ["POST /api/upload/session/:uploadId/complete", "send"],
+  ["POST /api/upload/session/:uploadId/control", "send"],
   ["GET /api/history", "receive"],
   ["POST /api/download-ticket", "receive"],
   ["GET /api/download/:uploadId/:filePath", "receive"],
@@ -389,7 +414,8 @@ fastify.post("/api/client/forget", async (request, reply) => {
 
 fastify.get("/api/admin/state", async () => ({
   ...pairing.state(),
-  devices: pairing.state().devices.map(({ id, name }) => ({ id, name, online: sockets.has(id) })),
+  devices: [...pairedDevices.values()].map(pubDevice),
+  deviceNames: deviceNames.preferences(),
   instance: serverDeviceId, inbox: INBOX_DIR, lanUrl: getPrimaryLanUrl(), port: PORT,
   networkName: getInterfaceReport().find(({ address }) => address === URL.parse(getPrimaryLanUrl())?.hostname)?.name,
   direct: sockets.get(serverDeviceId)?.direct === true,
@@ -409,6 +435,14 @@ fastify.get("/api/admin/state", async () => ({
     })),
 }));
 fastify.get("/api/admin/logs", async () => ({ entries: pairing.audit }));
+fastify.get("/api/admin/cleanup", async () => partialCleanup.inspect());
+fastify.post("/api/admin/cleanup", async (request, reply) => {
+  try {
+    if (request.body?.rules) partialCleanup.configure(request.body.rules);
+    if (request.body?.confirmed === true) return partialCleanup.clean();
+    return partialCleanup.inspect();
+  } catch (error) { return reply.code(400).send({ error: error.message }); }
+});
 fastify.post("/api/admin/code", async () => pairing.regenerate());
 fastify.post("/api/pairing-code/reset", async () => pairing.regenerate());
 fastify.post("/api/admin/settings", async (request, reply) => {
@@ -434,12 +468,30 @@ fastify.post("/api/admin/pending/:id", async (request, reply) => {
   if (!pairing.decide(request.params.id, request.body.allow)) return reply.code(404).send({ ok: false, error: "Approval request expired." });
   return { ok: true };
 });
+fastify.post("/api/admin/device-names", async (request, reply) => {
+  const { style, autoRemove } = request.body ?? {};
+  if ((style === undefined && autoRemove === undefined) || (style !== undefined && !nameStyles.includes(style)) ||
+      (autoRemove !== undefined && typeof autoRemove !== "boolean")) return reply.code(400).send({ error: "Choose a device name style." });
+  deviceNames.configure({ style, autoRemove });
+  for (const device of pairedDevices.values()) device.name = deviceNames.name(device.id) || device.name;
+  broadcast({ type: "devices", devices: getDeviceList() });
+  return { ok: true };
+});
+fastify.post("/api/admin/devices/:id/name", async (request, reply) => {
+  const id = request.params.id;
+  if (!deviceNames.rename(id, request.body?.name)) return reply.code(404).send({ error: "Choose a name for a known device." });
+  const row = pairedDevices.get(id);
+  if (row) row.name = deviceNames.name(id);
+  broadcast({ type: "devices", devices: getDeviceList() });
+  return { ok: true };
+});
 fastify.delete("/api/admin/devices/:id", async (request) => {
   const id = request.params.id;
   pairing.revoke(id);
   sockets.get(id)?.close(1008, "Access revoked");
   sockets.delete(id);
   pairedDevices.delete(id);
+  deviceNames.remove(id);
   broadcast({ type: "devices", devices: getDeviceList() });
   return { ok: true };
 });
@@ -539,6 +591,7 @@ fastify.post("/api/upload/session/start", async (request, reply) => {
   // Try resuming an existing session when resumeUploadId is provided
   if (resumeUploadId && resumableSessions.has(resumeUploadId)) {
     const existing = resumableSessions.get(resumeUploadId);
+    if (existing.cleaning) return reply.code(409).send({ error: "This expired transfer is being removed." });
     const currentSender = existing.senderId === senderId && (existing.senderRole == null || existing.senderRole === senderRole);
     const recoverableSender = recovery && (existing.senderRole == null || existing.senderRole === senderRole);
     const existingTargetsHost = existing.targetRole === "host" || (existing.targetRole == null && !existing.targetId);
@@ -560,6 +613,7 @@ fastify.post("/api/upload/session/start", async (request, reply) => {
       }
       existing.targetId = targetId;
       existing.targetRole = targetRole;
+      delete existing.control;
       existing.updatedAt = new Date().toISOString();
       existing.received = existing.files.reduce((sum,file)=>sum+[...file.uploadedChunks].reduce((bytes,c)=>bytes+expectedChunkBytes(file,existing.chunkSize,c),0),0);
       await persistSession(existing);
@@ -594,6 +648,7 @@ fastify.post("/api/upload/session/start", async (request, reply) => {
   const uploadRoot = path.join(INBOX_DIR, folderName);
   const chunksRoot = path.join(uploadRoot, ".chunks");
   await fs.promises.mkdir(chunksRoot, { recursive: true });
+  await partialCleanup.record(uploadRoot, uploadId);
 
   files.forEach((f) => {
     f.totalChunks = Math.max(1, Math.ceil(f.bytes / chunkSize));
@@ -621,6 +676,7 @@ fastify.post("/api/upload/session/start", async (request, reply) => {
 
   resumableSessions.set(uploadId, session);
   await persistSession(session);
+  scheduleTransferProgress();
   directTransfer.notify(session,true);
 
   return {
@@ -691,7 +747,7 @@ fastify.put("/api/upload/session/:uploadId/chunk", async (request, reply) => {
   if (!canManageUpload(request, session)) {
     return reply.code(403).send({ ok: false, error: "This upload belongs to another device." });
   }
-  if (session.status !== "active") {
+  if (session.status !== "active" || session.control || session.cleaning) {
     reply.code(409);
     return { ok: false, error: "Upload session is not active." };
   }
@@ -708,6 +764,7 @@ fastify.put("/api/upload/session/:uploadId/chunk", async (request, reply) => {
 
   const fileChunkDir = path.join(session.chunksRoot, `f-${fileIndex}`);
   if (!session.direct) await fs.promises.mkdir(fileChunkDir, { recursive: true });
+  if (session.cleaning || !resumableSessions.has(uploadId)) return reply.code(409).send({ error: "This expired transfer is being removed." });
   const partPath = path.join(fileChunkDir, `c-${chunkIndex}.part`);
   assertInside(session.uploadRoot, partPath);
 
@@ -736,6 +793,8 @@ fastify.put("/api/upload/session/:uploadId/chunk", async (request, reply) => {
       try {
         await persistSession(session);
         session.received=(session.received??0)+body.length;
+        recordBytes(session, body.length);
+        scheduleTransferProgress();
         directTransfer.notify(session);
       } catch (error) {
         fileMeta.uploadedChunks.delete(chunkIndex);
@@ -763,6 +822,51 @@ fastify.put("/api/upload/session/:uploadId/chunk", async (request, reply) => {
 // Resumable upload: finalize and assemble files
 const finalizing = new Set();
 
+fastify.post("/api/upload/session/:uploadId/control", async (request, reply) => {
+  const session = resumableSessions.get(cleanId(request.params.uploadId));
+  if (!session || !canManageUpload(request, session)) return reply.code(404).send({ error: "Transfer unavailable." });
+  if (session.status !== "active" || finalizing.has(session.uploadId)) return reply.code(409).send({ error: "This transfer cannot be changed now." });
+  if (!["paused", "cancelled"].includes(request.body?.state)) return reply.code(400).send({ error: "Choose Pause or Cancel." });
+  session.control = request.body.state;
+  session.updatedAt = new Date().toISOString();
+  await persistSession(session);
+  scheduleTransferProgress();
+  return { ok: true };
+});
+
+const lastProgress = new WeakMap();
+const socketAlive = new WeakMap();
+let progressTimer;
+function publishTransferProgress() {
+  progressTimer = undefined;
+  const all = [...resumableSessions.values()].filter((session) => session.status === "active")
+    .slice(-100).map((session) => transferProgress(session, {
+      connected: session.senderRole === "host" || sockets.has(session.senderId),
+      verifying: finalizing.has(session.uploadId), hostId: serverDeviceId, abandonMs: partialCleanup.rules().abandonHours * DAY / 24,
+    }));
+  for (const [id, socket] of sockets) {
+    const transfers = id === serverDeviceId ? all : all.filter((row) => row.senderId === id || row.targetId === id);
+    const key = JSON.stringify(transfers);
+    if (!transfers.length && !lastProgress.has(socket)) continue;
+    if (key === lastProgress.get(socket)) continue;
+    lastProgress.set(socket, key);
+    send(socket, { type: "transfer-progress", transfers });
+  }
+}
+function scheduleTransferProgress() {
+  progressTimer ??= setTimeout(publishTransferProgress, 100).unref();
+}
+const transferHeartbeat = setInterval(scheduleTransferProgress, 900).unref();
+const presenceHeartbeat = setInterval(() => {
+  for (const socket of sockets.values()) {
+    if (socketAlive.get(socket) === false) socket.terminate();
+    else if (socket.readyState === 1) {
+      socketAlive.set(socket, false);
+      socket.ping();
+    }
+  }
+}, 4200).unref();
+
 fastify.post("/api/upload/session/:uploadId/complete", async (request, reply) => {
   const uploadId = cleanId(request.params.uploadId);
   const completed = uploadHistory.find((item) => item.uploadId === uploadId);
@@ -776,7 +880,7 @@ fastify.post("/api/upload/session/:uploadId/complete", async (request, reply) =>
   if (!canManageUpload(request, session)) {
     return reply.code(403).send({ ok: false, error: "This upload belongs to another device." });
   }
-  if (session.status !== "active") {
+  if (session.status !== "active" || session.control || session.cleaning) {
     reply.code(409);
     return { ok: false, error: "Upload session is not active." };
   }
@@ -811,6 +915,7 @@ fastify.post("/api/upload/session/:uploadId/complete", async (request, reply) =>
     return reply.code(409).send({ ok: false, error: "Upload is already being finalized." });
   }
   finalizing.add(uploadId);
+  scheduleTransferProgress();
 
   const signal = clientTransferSignal(request);
   const savedFiles = [];
@@ -930,6 +1035,7 @@ fastify.post("/api/upload/session/:uploadId/complete", async (request, reply) =>
     return { ok: false, error: err.message || "Failed to finalize upload." };
   } finally {
     finalizing.delete(uploadId);
+    scheduleTransferProgress();
   }
 });
 
@@ -1047,6 +1153,7 @@ const belongsToDevice = (upload, id) => !id || isUploadSender(upload, id) ||
 
 fastify.get("/api/history", async (request) => ({
   uploads: uploadHistory.filter((upload) => belongsToDevice(upload, request.clientSession?.device.id)).slice(-200).reverse(),
+  ...(request.hostAdmin && partialCleanup.expire().length ? { expired: partialCleanup.expire() } : {}),
 }));
 
 fastify.post("/api/download-ticket", { bodyLimit: 8192 }, async (request, reply) => {
@@ -1198,6 +1305,9 @@ wss.on("connection", (socket, request) => {
   const expiryTimer = localHost ? undefined : setTimeout(() => socket.close(1008, "Client session expired"), Math.max(1, session.expiresAt - Date.now()));
   expiryTimer?.unref();
   sockets.set(device.id, socket);
+  socketAlive.set(socket, true);
+  socket.on("pong", () => socketAlive.set(socket, true));
+  scheduleTransferProgress();
   device.online = true;
   device.lastSeenAt = new Date().toISOString();
 
@@ -1236,9 +1346,11 @@ wss.on("connection", (socket, request) => {
     clearTimeout(expiryTimer);
     if (sockets.get(device.id) !== socket) return;
     sockets.delete(device.id);
+    scheduleTransferProgress();
     if (localHost) return;
     device.online = false;
     device.lastSeenAt = new Date().toISOString();
+    deviceNames.seen(device.id, device.kind);
     broadcast({
       type: "device-offline",
       device: pubDevice(device),
@@ -1429,8 +1541,12 @@ function handleWsMessage(socket, sender, msg) {
 function upsertDevice({ id, name, address, userAgent }) {
   const existing = pairedDevices.get(id);
   const now = new Date().toISOString();
+  name = deviceNames.name(id) || name;
+  const kind = /ipad|tablet/i.test(userAgent || "") ? "tablet" : /android|iphone|mobile/i.test(userAgent || "") ? "phone" : "desktop";
+  deviceNames.seen(id, kind);
   if (existing) {
     if (name) existing.name = name;
+    existing.kind = kind;
     if (address) existing.address = address;
     existing.online = true;
     existing.lastSeenAt = now;
@@ -1441,6 +1557,7 @@ function upsertDevice({ id, name, address, userAgent }) {
     name: name || "Nearby device",
     address: address || "unknown",
     userAgent: userAgent || "unknown",
+    kind,
     online: true,
     trusted: true,
     uploads: 0,
@@ -1455,6 +1572,7 @@ function pubDevice(d) {
   return {
     id: d.id,
     name: d.name,
+    kind: d.kind,
     online: Boolean(d.online),
     trusted: Boolean(d.trusted),
     uploads: d.uploads || 0,
@@ -1610,6 +1728,7 @@ async function persistSession(session) {
     note: session.note,
     chunkSize: session.chunkSize,
     status: session.status,
+    control: session.control,
     createdAt: session.createdAt,
     updatedAt: session.updatedAt,
     mode: session.mode,
@@ -1892,6 +2011,7 @@ async function restoreResumableSessionsFromDisk() {
         note: String(parsed.note || "").slice(0, 500),
         chunkSize: clampInt(parsed.chunkSize, 64 * 1024, 8 * 1024 * 1024),
         status: "active",
+        control: ["paused", "cancelled"].includes(parsed.control) ? parsed.control : undefined,
         createdAt: parsed.createdAt || new Date().toISOString(),
         updatedAt: parsed.updatedAt || new Date().toISOString(),
         files,
@@ -1999,6 +2119,13 @@ async function restoreUploadHistoryFromDisk() {
 // ─── Start ────────────────────────────────────────────────────────────────────
 await restoreResumableSessionsFromDisk();
 await restoreUploadHistoryFromDisk();
+const runMaintenance = () => {
+  deviceNames.prune((id) => sockets.has(id));
+  for (const id of pairedDevices.keys()) if (!deviceNames.name(id) && !sockets.has(id)) pairedDevices.delete(id);
+  void partialCleanup.clean({ automatic: true }).catch((err) => fastify.log.warn({ err }, "NearShare maintenance"));
+};
+runMaintenance();
+const janitor = setInterval(runMaintenance, 300_000).unref();
 
 try {
   if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65535) throw new Error("PORT must be an integer from 1 to 65535.");
@@ -2086,6 +2213,10 @@ let discoveryTimer = setInterval(() => {
 // Clean shutdown
 const cleanup = () => {
   clearInterval(discoveryTimer);
+  clearInterval(transferHeartbeat);
+  clearInterval(presenceHeartbeat);
+  clearInterval(janitor);
+  clearTimeout(progressTimer);
   beacon.close();
   for (const client of wss.clients) client.terminate();
   wss.close();

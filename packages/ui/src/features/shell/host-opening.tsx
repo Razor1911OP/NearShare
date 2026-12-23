@@ -13,6 +13,7 @@ import { TransportProvider } from "../nearshare/transport-provider";
 import { hostFetch, type HostIdentity } from "../nearshare/use-transport";
 import { FileInbox } from "../transfers/inbox";
 import { TransfersPanel } from "../transfers/transfers-panel";
+import { LiveTransferRows } from "../transfers/live-transfer";
 import { Workspace, type DevicesActions } from "./workspace";
 import type { HostUpload } from "@nearshare/shared/protocol";
 
@@ -26,9 +27,11 @@ type HostState = {
   inbox: string;
   approval: boolean;
   privatePairing: boolean;
+  privateAvailable?: boolean;
   direct: boolean;
   pending: { id: string; device: { name: string } }[];
-  devices: { id: string; name: string; online: boolean }[];
+  devices: { id: string; name: string; online: boolean; lastSeenAt?: string }[];
+  deviceNames?: { style: string; autoRemove: boolean };
   transfers: { id: string; sender: string; updatedAt: string; files: { name: string; received: number; total: number; receivedBytes: number; bytes: number }[] }[];
   portFallback?: { preferred: number; bound: number };
   storageBusy?: boolean;
@@ -38,11 +41,12 @@ type HostRequest = <T>(path: string, init?: RequestInit) => Promise<T>;
 const incomingBusy = (host?: HostState) =>
   Boolean(host?.storageBusy || host?.transfers.some((item) => Date.now() - Date.parse(item.updatedAt) < 45_000));
 
-export function HostOpening({ identity, desktop }: { identity: HostIdentity; desktop: boolean }) {
+export function HostOpening({ identity, desktop, onStop }: { identity: HostIdentity; desktop: boolean; onStop?: () => Promise<void> }) {
   const [host, setHost] = useState<HostState>();
   const [error, setError] = useState("");
   const [requestError, setRequestError] = useState("");
   const [working, setWorking] = useState(false);
+  const liveProgress = useNearShare((state) => state.liveTransfers);
   const request = useCallback(async <T,>(path: string, init: RequestInit = {}): Promise<T> => {
     const headers = new Headers(init.headers);
     if (init.body) headers.set("Content-Type", "application/json");
@@ -86,15 +90,30 @@ export function HostOpening({ identity, desktop }: { identity: HostIdentity; des
     useNearShare.setState({ uploads });
   };
   return <TransportProvider host={identity}>
-    <Workspace hostStorageBusy={active} renderDevices={(actions) =>
-      <HostingDetails host={host} desktop={desktop} active={active} working={working}
+    <Workspace hostStorageBusy={active} hostSettings={host?.deviceNames && <Panel title="Devices">
+      <label className="flex min-h-12 items-center justify-between gap-3 text-sm">
+        Name style
+        <select className="min-h-12 rounded-lg border border-border bg-surface px-3" disabled={working}
+          value={host.deviceNames.style} onChange={(event) => void action("/api/admin/device-names", "POST", { style: event.target.value })}>
+          <option value="heroic">Heroic</option><option value="planets">Planets</option><option value="animals">Animals</option>
+          <option value="device">Use the device’s own name</option>
+        </select>
+      </label>
+      <label className="flex min-h-12 items-center gap-2 text-sm">
+        <input type="checkbox" checked={host.deviceNames.autoRemove} disabled={working}
+          onChange={(event) => void action("/api/admin/device-names", "POST", { autoRemove: event.target.checked })} />
+        Remove offline devices after 30 days
+      </label>
+    </Panel>} renderDevices={(actions) =>
+      <HostingDetails host={host} desktop={desktop} active={active} working={working} onStop={onStop}
         actions={actions} request={request} action={action} error={error || requestError} reportError={setError} />}
       inbox={<div className="space-y-4">
         <FileInbox refresh={refreshInbox} />
         {host && <p className="wrap-anywhere text-xs text-muted-foreground">{host.inbox}</p>}
         <TransfersPanel />
         <Panel title="Incoming transfers">
-          {host?.transfers?.length ? <ul className="space-y-3">{host.transfers.map((transfer) => {
+          {liveProgress.length ? <LiveTransferRows transfers={liveProgress.filter((row) => row.senderId !== identity.id && row.state !== "cancelled")} /> :
+          host?.transfers?.length ? <ul className="space-y-3">{host.transfers.map((transfer) => {
             const total = transfer.files.reduce((sum, file) => sum + file.bytes, 0);
             const received = transfer.files.reduce((sum, file) => sum + file.receivedBytes, 0);
             const value = total > 0 ? received / total : 0;
@@ -117,13 +136,14 @@ export function HostOpening({ identity, desktop }: { identity: HostIdentity; des
   </TransportProvider>;
 }
 
-function HostingDetails({ host, desktop, active, working, actions, request, action, error, reportError }: {
+function HostingDetails({ host, desktop, active, working, actions, request, action, error, reportError, onStop }: {
   host?: HostState; desktop: boolean; active: boolean; working: boolean;
   actions: DevicesActions;
   request: HostRequest;
   action: (path: string, method?: string, payload?: object) => Promise<void>;
   error: string;
   reportError: (message: string) => void;
+  onStop?: () => Promise<void>;
 }) {
   const devices = useNearShare((state) => state.devices);
   const [now, setNow] = useState(0);
@@ -134,13 +154,16 @@ function HostingDetails({ host, desktop, active, working, actions, request, acti
   const [stopping, setStopping] = useState(false);
   const [joinInstead, setJoinInstead] = useState(false);
   const [showDiagnostics, setShowDiagnostics] = useState(false);
+  const [renaming, setRenaming] = useState<{ id: string; name: string }>();
   const detailsId = useId();
   const diagnosticsId = useId();
   const qrDialog = useRef<HTMLDialogElement>(null);
   const shareDialog = useRef<HTMLDialogElement>(null);
   const stopDialog = useRef<HTMLDialogElement>(null);
+  const renameDialog = useRef<HTMLDialogElement>(null);
   const inviteCode = host?.code;
   const online = host?.devices.filter((item) => item.online).length ?? 0;
+  const offline = host?.devices.filter((item) => !item.online) ?? [];
   const seconds = Math.max(0, Math.ceil(((host?.expiresAt ?? 0) - now) / 1000));
   const expired = seconds === 0;
 
@@ -167,7 +190,7 @@ function HostingDetails({ host, desktop, active, working, actions, request, acti
     stopDialog.current?.close();
     try {
       await clearHistoryOnLeave();
-      await window.nearShareDesktop!.stopHost();
+      await onStop?.();
     } catch {
       reportError("Could not stop hosting.");
       setStopping(false);
@@ -196,12 +219,16 @@ function HostingDetails({ host, desktop, active, working, actions, request, acti
     }
     shareDialog.current?.showModal();
   }
+  function rename(item: HostState["devices"][number]) {
+    setRenaming({ id: item.id, name: item.name });
+    renameDialog.current?.showModal();
+  }
 
   if (!host) return <section className="surface-panel devices-choice" aria-label="Hosting">
     <h2 className="text-lg font-semibold">Hosting</h2>
     {error ? <p className="text-sm text-destructive" role="alert">{error}</p>
       : <p className="text-sm" role="status">Reading the local host…</p>}
-    {desktop && <Action className="min-h-12" disabled={stopping} onClick={() => void confirmStop(false)}>Stop hosting</Action>}
+    {onStop && <Action className="min-h-12" disabled={stopping} onClick={() => void confirmStop(false)}>Stop hosting</Action>}
   </section>;
 
   const expanded = !online || expand;
@@ -211,6 +238,23 @@ function HostingDetails({ host, desktop, active, working, actions, request, acti
     <QrCode size={17} aria-hidden /> QR
   </Action>;
   return <div className="space-y-3">
+    <dialog ref={renameDialog} className="appearance-dialog ns-dialog" aria-label="Rename device">
+      <form onSubmit={(event) => {
+        event.preventDefault();
+        if (renaming?.name.trim()) void action(`/api/admin/devices/${encodeURIComponent(renaming.id)}/name`, "POST", { name: renaming.name });
+        renameDialog.current?.close();
+      }}>
+        <label className="grid gap-2 text-sm font-semibold">
+          Device name
+          <input className="min-h-12 rounded-xl border border-border bg-surface px-3" maxLength={70} required
+            value={renaming?.name ?? ""} onChange={(event) => setRenaming((current) => current && { ...current, name: event.target.value })} />
+        </label>
+        <div className="mt-3 flex gap-2">
+          <Action type="submit" className="min-h-12" variant="primary">Save name</Action>
+          <Action type="button" className="min-h-12" onClick={() => renameDialog.current?.close()}>Cancel</Action>
+        </div>
+      </form>
+    </dialog>
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     <div className="host-devices-layout">
       <section className="surface-panel devices-choice min-w-0 self-start" aria-label="Hosting">
@@ -255,7 +299,7 @@ function HostingDetails({ host, desktop, active, working, actions, request, acti
               Approve each new device
             </label>
             <label className="flex min-h-12 items-center gap-2 text-sm">
-              <input type="checkbox" checked={host.privatePairing} disabled={working} onChange={(event) => void action("/api/admin/settings", "POST", { privatePairing: event.target.checked })} />
+              <input type="checkbox" checked={host.privatePairing} disabled={working || host.privateAvailable === false} onChange={(event) => void action("/api/admin/settings", "POST", { privatePairing: event.target.checked })} />
               Require Private pairing
             </label>
             {host.addresses.filter((address) => address !== host.lanUrl).map((address) => <p key={address} className="wrap-anywhere text-xs">{address}</p>)}
@@ -280,17 +324,32 @@ function HostingDetails({ host, desktop, active, working, actions, request, acti
               <Action className="min-h-12" variant="quiet" disabled={working} onClick={() => void action(`/api/admin/pending/${item.id}`, "POST", { allow: false })}>Deny</Action>
             </div>
           </li>)}
-          {host.devices.map((item) => {
+          {host.devices.filter((item) => item.online).map((item) => {
             const device = devices.find((candidate) => candidate.id === item.id);
             return <li key={item.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-1">
               {item.online && device ? <DeviceCard compact device={device} dragging={actions.dragging} onOpen={() => actions.open(item.id)}
                 onMove={(x, y) => actions.move(item.id, x, y)} onDrop={(files) => actions.drop(item.id, files)} />
                 : <span className="min-h-12 content-center wrap-anywhere px-2 text-sm">{item.name} · {item.online ? "Online" : "Offline"}</span>}
-              <Action className="min-h-12" variant="quiet" disabled={working} aria-label={`Remove ${item.name}`}
-                onClick={() => void action(`/api/admin/devices/${encodeURIComponent(item.id)}`, "DELETE")}>Remove</Action>
+              <div className="flex gap-1">
+                <Action className="min-h-12" variant="quiet" disabled={working} aria-label={`Rename ${item.name}`} onClick={() => rename(item)}>Rename</Action>
+                <Action className="min-h-12" variant="quiet" disabled={working} aria-label={`Remove ${item.name}`}
+                  onClick={() => void action(`/api/admin/devices/${encodeURIComponent(item.id)}`, "DELETE")}>Remove</Action>
+              </div>
             </li>;
           })}
         </ul>
+        {offline.length > 0 && <details>
+          <summary className="flex min-h-12 cursor-pointer items-center text-sm font-semibold">Offline ({offline.length})</summary>
+          <ul className="divide-y divide-border">
+            {offline.map((item) => <li key={item.id} className="flex min-h-12 flex-wrap items-center gap-1 text-sm">
+              <span className="min-w-0 flex-1 truncate" title={item.name}>
+                {item.name}{item.lastSeenAt ? " · " + new Date(item.lastSeenAt).toLocaleDateString() : ""}
+              </span>
+              <Action className="min-h-12" variant="quiet" disabled={working} onClick={() => rename(item)}>Rename</Action>
+              <Action className="min-h-12" variant="quiet" disabled={working} onClick={() => void action(`/api/admin/devices/${encodeURIComponent(item.id)}`, "DELETE")}>Remove</Action>
+            </li>)}
+          </ul>
+        </details>}
         {online === 0 && host.pending.length === 0 && <p className="mt-2 text-sm text-muted-foreground">Waiting for devices to join.</p>}
       </section>
     </div>
@@ -302,8 +361,8 @@ function HostingDetails({ host, desktop, active, working, actions, request, acti
         onClick={() => void window.nearShareDesktop!.fixFirewall().catch(() => reportError("Unable to open Windows Firewall setup."))}>
         Fix connection
       </Action>}
-      {desktop && <Action className="min-h-12" disabled={stopping} onClick={() => void confirmStop(false)}>Stop hosting</Action>}
-      {desktop && <Action className="min-h-12 text-xs" variant="quiet" disabled={stopping} onClick={() => void confirmStop(true)}>Join another host instead</Action>}
+      {onStop && <Action className="min-h-12" disabled={stopping} onClick={() => void confirmStop(false)}>Stop hosting</Action>}
+      {onStop && <Action className="min-h-12 text-xs" variant="quiet" disabled={stopping} onClick={() => void confirmStop(true)}>Join another host instead</Action>}
     </div>
     {host.portFallback && <p className="text-xs text-muted-foreground">
       Port {host.portFallback.preferred} was busy. NearShare is using port {host.portFallback.bound}.

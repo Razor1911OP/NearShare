@@ -54,6 +54,14 @@ import java.net.URLConnection
 import java.io.InputStream
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 fun main() {
     val port = requireNotNull(System.getenv("NEARSHARE_EXPERIMENTAL_PORT")?.toIntOrNull())
@@ -75,7 +83,7 @@ fun main() {
     CountDownLatch(1).await()
 }
 
-class RunningHost internal constructor(val url: String, val admin: String, val lanUrl: String, val port: Int,
+class RunningHost internal constructor(val url: String, val admin: String, val lanUrl: String, val port: Int, val id: String,
                                       private val activity: AtomicInteger,
                                       private val stop: () -> Unit) : AutoCloseable {
     fun hasActiveTransfers() = activity.get() > 0
@@ -89,9 +97,10 @@ fun interface HostAssets {
 }
 
 fun startLanHost(port: Int, inbox: Path, addresses: List<LanAddress>, name: String, assets: HostAssets,
-                 destination: HostInbox, provider: OpaqueProvider?, allowLoopbackFixture: Boolean): RunningHost = try {
+                 destination: HostInbox, provider: OpaqueProvider?, allowLoopbackFixture: Boolean,
+                 nativeDashboard: Boolean = false, initialPrivate: Boolean = provider != null): RunningHost = try {
     require(addresses.isNotEmpty())
-    startLoopbackHost(port, inbox, 120_000, 5, allowLoopbackFixture, provider, provider != null, addresses, name, assets, destination)
+    startLoopbackHost(port, inbox, 120_000, 5, allowLoopbackFixture, provider, initialPrivate, addresses, name, assets, destination, nativeDashboard)
 } catch (failure: Exception) {
     provider?.close()
     throw failure
@@ -109,7 +118,8 @@ fun startPrivateLoopbackHost(port: Int, inbox: Path, provider: OpaqueProvider): 
 private fun startLoopbackHost(port: Int, inbox: Path, ttl: Long, failureLimit: Int, allowLoopbackFixture: Boolean,
                               opaque: OpaqueProvider? = null, initialPrivate: Boolean = false,
                               lan: List<LanAddress> = emptyList(), name: String = "NearShare Kotlin fixture",
-                              assets: HostAssets? = null, destination: HostInbox? = null): RunningHost {
+                              assets: HostAssets? = null, destination: HostInbox? = null,
+                              nativeDashboard: Boolean = false): RunningHost {
     require(port in 1..65535)
     val local = "http://127.0.0.1:$port"
     lan.forEach {
@@ -120,11 +130,14 @@ private fun startLoopbackHost(port: Int, inbox: Path, ttl: Long, failureLimit: I
     val hosts = (listOf("127.0.0.1") + lan.map(LanAddress::ip)).distinct()
     val authorities = hosts.map { "$it:$port" }
     val primary = lan.firstOrNull()?.let { "http://${it.ip}:$port" } ?: local
+    Files.createDirectories(inbox)
+    val names = DeviceNames(inbox.resolve(".nearshare-device-names.json"), setOf(name, "This device (Host)"))
+    names.prune { false }
     val admin = ByteArray(32).apply { SecureRandom().nextBytes(this) }
         .let { Base64.getUrlEncoder().withoutPadding().encodeToString(it) }
     val pairing = Pairing(ttl = ttl, failureLimit = failureLimit, allowLoopbackFixture = allowLoopbackFixture,
-        opaque = opaque, initialPrivate = initialPrivate, ownAddresses = lan.map(LanAddress::ip).toSet())
-    val presence = Presence(pairing, name, nativeInbox = destination != null)
+        opaque = opaque, initialPrivate = initialPrivate, ownAddresses = lan.map(LanAddress::ip).toSet(), names = names)
+    val presence = Presence(pairing, name, nativeInbox = destination != null, names = names)
     val store = SessionStore(inbox, presence, destination)
     val activity = AtomicInteger()
     val socketIdentity = AttributeKey<Presence.Identity>("NearShare websocket identity")
@@ -133,7 +146,8 @@ private fun startLoopbackHost(port: Int, inbox: Path, ttl: Long, failureLimit: I
         val host = request.headers[HttpHeaders.Host]
         val origin = request.headers[HttpHeaders.Origin]
         val authorization = token?.let { "Bearer $it" } ?: request.headers[HttpHeaders.Authorization] ?: return false
-        return request.local.remoteAddress == "127.0.0.1" && host == "127.0.0.1:$port" && (origin == null || origin == local) &&
+        val trustedOrigin = origin == null || origin == local || nativeDashboard && origin == "http://localhost"
+        return request.local.remoteAddress == "127.0.0.1" && host == "127.0.0.1:$port" && trustedOrigin &&
             MessageDigest.isEqual(authorization.toByteArray(), "Bearer $admin".toByteArray())
     }
     suspend fun ApplicationCall.rejectAdmin() = error(403, "Host administration requires a local admin session.")
@@ -187,8 +201,8 @@ private fun startLoopbackHost(port: Int, inbox: Path, ttl: Long, failureLimit: I
             }
         }
         install(WebSockets) {
-            pingPeriodMillis = 20_000
-            timeoutMillis = 20_000
+            pingPeriodMillis = 4_000
+            timeoutMillis = 4_000
             maxFrameSize = 1024 * 1024L
         }
         routing {
@@ -233,7 +247,7 @@ private fun startLoopbackHost(port: Int, inbox: Path, ttl: Long, failureLimit: I
             }
             get("/api/health") {
                 call.respondText(
-                    """{"ok":true,"version":"0.4.1-preview.6","port":$port,"time":"${Instant.now()}"}""",
+                    """{"ok":true,"version":"0.4.1-preview.7","port":$port,"time":"${Instant.now()}"}""",
                     ContentType.Application.Json,
                 )
             }
@@ -249,6 +263,7 @@ private fun startLoopbackHost(port: Int, inbox: Path, ttl: Long, failureLimit: I
                     put("primaryLanUrl", primary)
                     put("protocolVersion", 2)
                     put("privatePairing", pairing.privateEnabled)
+                    put("privateAvailable", opaque != null)
                 })
             }
             get("/api/diagnostics") {
@@ -280,6 +295,7 @@ private fun startLoopbackHost(port: Int, inbox: Path, ttl: Long, failureLimit: I
                     put("expiresAt", state.invitation.expiresAt)
                     put("approval", state.approval)
                     put("privatePairing", pairing.privateEnabled)
+                    put("privateAvailable", opaque != null)
                     put("port", port)
                     put("lanUrl", primary)
                     put("addresses", buildJsonArray { lan.forEach { add(JsonPrimitive("http://${it.ip}:$port")) } })
@@ -291,8 +307,13 @@ private fun startLoopbackHost(port: Int, inbox: Path, ttl: Long, failureLimit: I
                         put("id", pending.id); put("device", pending.device.asJson()); put("expiresAt", pending.expiresAt)
                     }) } })
                     put("direct", presence.capable(pairing.instance))
-                    put("devices", buildJsonArray { state.devices.forEach {
-                        add(buildJsonObject { put("id", it.id); put("name", it.name); put("online", presence.online(it.id)) })
+                    put("deviceNames", names.preferences())
+                    put("devices", buildJsonArray { names.roster().forEach { device ->
+                        val id = device.text("id")!!
+                        add(buildJsonObject {
+                            put("id", id); put("name", device.text("name")); put("online", presence.online(id))
+                            device.number("seen")?.let { put("lastSeenAt", Instant.ofEpochMilli(it).toString()) }
+                        })
                     } })
                 })
             }
@@ -303,13 +324,44 @@ private fun startLoopbackHost(port: Int, inbox: Path, ttl: Long, failureLimit: I
                 val approval = (body["approval"] as? JsonPrimitive)?.booleanOrNull
                 if (privateMode == null && approval == null) return@post call.error(400, "Supply a host setting.")
                 if (privateMode == true && opaque == null) return@post call.error(501, "This host has no Private pairing provider.")
-                if (privateMode != null && !pairing.setPrivate(privateMode)) return@post call.error(409, "Remove clients and pending requests first.")
+                if (privateMode != null) {
+                    val changed = runCatching { pairing.setPrivate(privateMode) }.getOrElse {
+                        return@post call.error(503, "Could not start Private pairing. Try again or check Android System WebView.")
+                    }
+                    if (!changed) return@post call.error(409, "Remove clients and pending requests first.")
+                }
                 approval?.let(pairing::setApproval)
+                call.ok()
+            }
+            post("/api/admin/device-names") {
+                if (!call.isAdmin()) return@post call.rejectAdmin()
+                val body = call.smallJson() ?: return@post call.error(400, "Choose a device name style.")
+                if (!names.configure(body.text("style"), (body["autoRemove"] as? JsonPrimitive)?.booleanOrNull))
+                    return@post call.error(400, "Choose a device name style.")
+                presence.publishRoster()
+                call.ok()
+            }
+            post("/api/admin/devices/{id}/name") {
+                if (!call.isAdmin()) return@post call.rejectAdmin()
+                val value = call.smallJson()?.text("name").orEmpty()
+                if (!names.rename(call.parameters["id"].orEmpty(), value)) return@post call.error(404, "Choose a name for a known device.")
+                presence.publishRoster()
                 call.ok()
             }
             get("/api/admin/logs") {
                 if (!call.isAdmin()) return@get call.rejectAdmin()
                 call.json(200, buildJsonObject { put("entries", kotlinx.serialization.json.JsonArray(pairing.audit())) })
+            }
+            get("/api/admin/cleanup") {
+                if (!call.isAdmin()) return@get call.rejectAdmin()
+                call.json(200, withContext(Dispatchers.IO) { store.cleanup() })
+            }
+            post("/api/admin/cleanup") {
+                if (!call.isAdmin()) return@post call.rejectAdmin()
+                val payload = call.smallJson() ?: return@post call.error(400, "Choose cleanup settings.")
+                try {
+                    call.json(200, withContext(Dispatchers.IO) { store.cleanup(payload["rules"] as? JsonObject, payload.flag("confirmed")) })
+                } catch (_: IllegalArgumentException) { call.error(400, "Enter a valid retention period.") }
             }
             get("/api/qr") {
                 if (!call.isAdmin()) return@get call.rejectAdmin()
@@ -350,7 +402,9 @@ private fun startLoopbackHost(port: Int, inbox: Path, ttl: Long, failureLimit: I
             }
             delete("/api/admin/devices/{id}") {
                 if (!call.isAdmin()) return@delete call.rejectAdmin()
-                presence.revoke(call.parameters["id"].orEmpty())
+                val id = call.parameters["id"].orEmpty()
+                names.remove(id)
+                presence.revoke(id)
                 call.ok()
             }
             get("/api/client/session") {
@@ -410,7 +464,32 @@ private fun startLoopbackHost(port: Int, inbox: Path, ttl: Long, failureLimit: I
         server.stop(0, 500)
         throw failure
     }
-    return RunningHost(local, admin, primary, port, activity) {
+    val observers = CoroutineScope(Job() + Dispatchers.Default)
+    observers.launch {
+        val previous = mutableMapOf<String, List<JsonObject>>()
+        while (isActive) {
+            val ids = presence.onlineIds()
+            if (ids.isNotEmpty()) {
+                val all = store.wireProgress(System.currentTimeMillis())
+                ids.forEach { id ->
+                    val transfers = if (id == pairing.instance) all else all.filter { it.text("senderId") == id || it.text("targetId") == id }
+                    if ((transfers.isNotEmpty() || id in previous) && previous.put(id, transfers) != transfers)
+                        presence.send(id, event("transfer-progress", "transfers" to kotlinx.serialization.json.JsonArray(transfers)))
+                }
+            }
+            previous.keys.retainAll(ids)
+            delay(150)
+        }
+    }
+    observers.launch(Dispatchers.IO) {
+        while (isActive) {
+            names.prune(presence::online)
+            if (store.automaticCleanupEnabled()) runCatching { store.cleanup(confirmed = true) }
+            delay(300_000)
+        }
+    }
+    return RunningHost(local, admin, primary, port, pairing.instance, activity) {
+        observers.cancel()
         try { server.stop(250, 2000) } finally { opaque?.close() }
     }
 }

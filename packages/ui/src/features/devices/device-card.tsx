@@ -5,7 +5,9 @@ import { motion } from "framer-motion";
 import { Laptop, Smartphone, Tablet, Monitor, Watch, Cpu, BatteryMedium, Zap } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Chip, spring } from "@/components/ns/panel";
-import { SignalBars } from "@/components/ns/meters";
+import { ProgressBar, SignalBars } from "@/components/ns/meters";
+import { formatBytes, useNearShare } from "../nearshare/store";
+import { progressValue, transferStateLabel } from "../transfers/live-transfer";
 import type { Device, DeviceKind } from "../nearshare/types";
 
 const icons: Record<DeviceKind, typeof Laptop> = {
@@ -50,10 +52,11 @@ export function DeviceCard({
 }) {
   const Icon = icons[device.kind];
   const armed = dragging && device.status !== "offline";
+  const active = useNearShare((state) => state.liveTransfers.find((item) =>
+    (item.senderId === device.id || item.targetId === device.id) && item.state !== "abandoned" && item.state !== "cancelled"));
 
   return (
     <motion.button
-      layout
       type="button"
       onClick={onOpen}
       onDragOver={(event) => {
@@ -96,6 +99,13 @@ export function DeviceCard({
         </span>
         {!compact && <SignalBars value={device.signal} className="shrink-0" />}
       </div>
+      {active && <span className="mt-2 block space-y-1">
+        <span className="block text-xs text-muted-foreground">
+          {active.state === "active" ? active.senderId === device.id ? "Sending" : "Receiving" : transferStateLabel[active.state]}
+          {active.speed > 0 ? " · " + formatBytes(active.speed) + "/s" : ""}
+        </span>
+        <ProgressBar label={`Transfer with ${device.name}`} value={progressValue(active)} tone={active.state === "stalled" ? "warning" : "primary"} />
+      </span>}
 
       {!compact && <>
       <div className="mt-4 grid grid-cols-3 gap-2 rounded-2xl bg-surface-sunken px-3 py-2.5">

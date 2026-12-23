@@ -14,6 +14,7 @@ import {
 } from "node:fs/promises";
 import { createReadStream } from "node:fs";
 import { createHash } from "node:crypto";
+import { clientCleanup, markClientPartial } from "./client-cleanup.mjs";
 
 const idPattern = /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i;
 function validate(name) {
@@ -93,9 +94,14 @@ async function publish(source, dest) {
 }
 
 export function registerInbox({ origin, requireLocalWindow, storage, adminToken, hostOrigin = origin }) {
+  const maintenance = !adminToken && clientCleanup(storage);
+  const run = () => { if (maintenance) void maintenance({ automatic: true }).catch((error) => console.warn(error.message)); };
+  run();
+  const janitor = maintenance ? setInterval(run, 300_000).unref() : undefined;
   ipcMain.handle("nearshare:inbox", async (event, options) => {
     requireLocalWindow(event, origin);
     const { op, uploadId: id, relativePath: name, offset, bytes, sha256, next } = options;
+    if (maintenance && op === "cleanup") return maintenance({ rules: options.rules, confirmed: options.confirmed === true });
     if (op === "list" && !adminToken) {
       const all = await Promise.all((await storage.receivedFolders()).map((folder) => list(folder).catch((error) => {
         if (!["ENOENT", "ENODEV", "ERROR_NOT_READY"].includes(error.code)) throw error;
@@ -178,6 +184,7 @@ export function registerInbox({ origin, requireLocalWindow, storage, adminToken,
         }
         const handle = await open(partial, "a", 0o600);
         await handle.close();
+        await markClientPartial(dirname(partial), id);
         const offset = (await stat(partial)).size;
         await checkIncomingSpace(root, options.size - offset, options.size);
         return { offset };
@@ -231,4 +238,5 @@ export function registerInbox({ origin, requireLocalWindow, storage, adminToken,
     } else throw Error("Unsupported inbox operation.");
     return {};
   });
+  return () => { if (janitor) clearInterval(janitor); };
 }

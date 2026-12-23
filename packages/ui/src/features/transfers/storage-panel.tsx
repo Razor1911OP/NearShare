@@ -7,6 +7,7 @@ import { ProgressBar } from "@/components/ns/meters";
 import { formatBytes, useNearShare } from "../nearshare/store";
 import type { StorageStatus } from "../shell/platform";
 import { storagePressure } from "./storage-pressure";
+import { CleanupPanel } from "./cleanup-panel";
 
 type Operation = "status" | "change" | "reset" | "open" | "ask" | "restart";
 const mobile = registerPlugin<{ configure(options: { operation: Operation; ask?: boolean }): Promise<StorageStatus> }>(
@@ -18,6 +19,7 @@ export function StoragePanel({ visible, transferring }: { visible: boolean; tran
   const [info, setInfo] = useState<StorageStatus>();
   const [working, setWorking] = useState(false);
   const [message, setMessage] = useState("");
+  const [refresh, setRefresh] = useState(0);
   const required = useNearShare((state) => state.transfers.reduce((sum, transfer) =>
     transfer.direction === "in" && transfer.state === "active" ? sum + transfer.bytes * (1 - transfer.progress) : sum, 0));
   useEffect(() => {
@@ -30,7 +32,7 @@ export function StoragePanel({ visible, transferring }: { visible: boolean; tran
     void status.then((value) => { if (mounted) setInfo(value); },
       (error: unknown) => { if (mounted) setMessage(error instanceof Error ? error.message : "Storage is unavailable."); });
     return () => { mounted = false; };
-  }, [visible, transferring]);
+  }, [visible, transferring, refresh]);
   if (!visible || !available) return null;
 
   async function run(operation: Operation, ask?: boolean) {
@@ -89,6 +91,7 @@ export function StoragePanel({ visible, transferring }: { visible: boolean; tran
           if (window.confirm("Restart hosting and disconnect connected devices?")) void run("restart");
         }}>Restart host</Action>
       </div>}
+      <CleanupPanel visible={visible} onDone={() => setRefresh((value) => value + 1)} />
     </div>}
   </Panel>;
 }

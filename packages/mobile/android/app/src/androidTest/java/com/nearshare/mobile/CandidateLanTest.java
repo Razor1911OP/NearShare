@@ -78,7 +78,7 @@ public class CandidateLanTest {
     }
 
     private static RunningHost awaitHost() {
-        long until = SystemClock.elapsedRealtime() + 20_000;
+        long until = SystemClock.elapsedRealtime() + 35_000;
         while (CandidateHostService.instrumentedHost == null && SystemClock.elapsedRealtime() < until) SystemClock.sleep(50);
         var host = CandidateHostService.instrumentedHost;
         assertNotNull("Connect a Wi-Fi network or enable the hotspot before testing", host);

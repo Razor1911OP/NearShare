@@ -56,6 +56,9 @@ internal class ChunkFile(private val directory: Path, private val size: Long, pr
     fun ranges(): IntArray = committed.stream().toArray()
 
     @Synchronized
+    fun rangeCount(): Int = committed.cardinality()
+
+    @Synchronized
     fun read(index: Int): ByteArray? {
         val length = requiredLength(index)
         if (!committed[index]) return null
