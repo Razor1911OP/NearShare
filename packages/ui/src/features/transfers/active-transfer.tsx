@@ -1,7 +1,8 @@
-import { useId, useState, type CSSProperties } from "react";
+import { useId, useState } from "react";
 import { ArrowDown, ArrowUp, ChevronDown } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 import { Action } from "@/components/ns/action";
+import { ProgressBar } from "@/components/ns/meters";
 import { etaFor, formatBytes, useNearShare } from "../nearshare/store";
 import type { Transfer } from "../nearshare/types";
 import { canStopUpload, stopUpload } from "./transfer-controls";
@@ -15,6 +16,10 @@ const labels = {
 };
 const status = (transfer: Transfer) =>
   transfer.phase ? labels[transfer.phase] : transfer.direction === "in" ? "Receiving" : "Sending";
+
+export function compactFileName(name: string) {
+  return name.length > 48 ? name.slice(0, 27) + "…" + name.slice(-19) : name;
+}
 
 export function ActiveTransfer() {
   const active = useNearShare(
@@ -43,8 +48,8 @@ export function ActiveTransfer() {
           )}
         </span>
         <span className="min-w-0 flex-1">
-          <strong className="block truncate text-sm">
-            {active.length === 1 ? active[0]!.fileName : totalFiles + " files"}
+          <strong className="block truncate text-sm" title={active.length === 1 ? active[0]!.fileName : undefined}>
+            {active.length === 1 ? compactFileName(active[0]!.fileName) : totalFiles + " files"}
           </strong>
           <span className="text-xs text-muted-foreground">
             {active.length === 1 ? status(active[0]!) : active.length + " active transfers"}
@@ -56,26 +61,21 @@ export function ActiveTransfer() {
         )}
         <ChevronDown className="shrink-0" size={17} aria-hidden />
       </button>
-      <div
-        className="ns-transfer-track"
-        role="progressbar"
-        aria-label="Active transfer progress"
-        aria-valuenow={pending ? undefined : percent}
-        data-pending={pending}
-      >
-        <span className="ns-transfer-fill" style={{ "--progress": progress } as CSSProperties} />
-      </div>
+      <ProgressBar label="Active transfer progress" value={pending ? undefined : progress}
+        valueText={pending ? status(active[0]!) : `${percent} percent, ${formatBytes(progress * bytes)} of ${formatBytes(bytes)}`}
+        motion={speed > 0 ? "moving" : "still"} />
       <ul id={detailsId} hidden={!expanded} className="mt-2 divide-y divide-border text-sm">
         {active.map((row) => (
           <li key={row.id} className="min-w-0 space-y-2 py-3">
             <div className="flex justify-between gap-3">
-              <span className="break-all font-semibold">{row.fileName}</span>
+              <span className="min-w-0 truncate font-semibold" title={row.fileName}>{compactFileName(row.fileName)}</span>
               <span className="shrink-0 text-xs text-muted-foreground">
                 {row.direct ? "Direct" : "Standard"} · {row.encryption}
               </span>
             </div>
             <p className="text-xs text-muted-foreground">
-              {status(row)} · {formatBytes(row.bytes)} · {etaFor(row)} remaining
+              {status(row)} · {formatBytes(row.bytes * row.progress)} of {formatBytes(row.bytes)}
+              {row.speedMbps > 0 && ` · ${row.speedMbps.toFixed(1)} Mb/s · ${etaFor(row)} remaining`}
             </p>
             {(row.files?.length ?? 0) > 1 && (
               <ul className="max-h-36 overflow-auto text-xs">

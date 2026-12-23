@@ -4,10 +4,11 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { ChevronDown, ClipboardCopy, Laptop, QrCode, Radio, Send, Share2, X } from "lucide-react";
 import { Action } from "@/components/ns/action";
 import { Panel } from "@/components/ns/panel";
+import { ProgressBar } from "@/components/ns/meters";
 import { Toaster } from "@/components/ui/sonner";
 import { DeviceCard } from "../devices/device-card";
 import { clearHistoryOnLeave } from "../history/history";
-import { useNearShare } from "../nearshare/store";
+import { formatBytes, useNearShare } from "../nearshare/store";
 import { TransportProvider } from "../nearshare/transport-provider";
 import { hostFetch, type HostIdentity } from "../nearshare/use-transport";
 import { FileInbox } from "../transfers/inbox";
@@ -28,7 +29,7 @@ type HostState = {
   direct: boolean;
   pending: { id: string; device: { name: string } }[];
   devices: { id: string; name: string; online: boolean }[];
-  transfers: { id: string; sender: string; updatedAt: string; files: { name: string; received: number; total: number }[] }[];
+  transfers: { id: string; sender: string; updatedAt: string; files: { name: string; received: number; total: number; receivedBytes: number; bytes: number }[] }[];
   portFallback?: { preferred: number; bound: number };
   storageBusy?: boolean;
 };
@@ -93,10 +94,23 @@ export function HostOpening({ identity, desktop }: { identity: HostIdentity; des
         {host && <p className="wrap-anywhere text-xs text-muted-foreground">{host.inbox}</p>}
         <TransfersPanel />
         <Panel title="Incoming transfers">
-          {host?.transfers.length ? <ul className="space-y-2">{host.transfers.map((transfer) => <li key={transfer.id} className="text-sm">
-            <strong>{transfer.sender}</strong>
-            {transfer.files.map((file) => <p key={file.name}>{file.name} · {file.received}/{file.total} chunks</p>)}
-          </li>)}</ul> : <p className="text-sm">No uploads in progress.</p>}
+          {host?.transfers?.length ? <ul className="space-y-3">{host.transfers.map((transfer) => {
+            const total = transfer.files.reduce((sum, file) => sum + file.bytes, 0);
+            const received = transfer.files.reduce((sum, file) => sum + file.receivedBytes, 0);
+            const value = total > 0 ? received / total : 0;
+            const waiting = transfer.files.every((file) => file.received >= file.total);
+            const moving = Date.now() - Date.parse(transfer.updatedAt) < 4000 && received > 0;
+            const label = waiting ? "Verifying" : `${Math.round(value * 100)}% · ${formatBytes(received)} of ${formatBytes(total)}`;
+            return <li key={transfer.id} className="space-y-2 text-sm">
+              <div className="flex flex-wrap justify-between gap-2"><strong>{transfer.sender}</strong><span>{label}</span></div>
+              <ProgressBar value={waiting ? undefined : value} label={`Receiving from ${transfer.sender}`} valueText={label}
+                motion={moving ? "moving" : "still"} />
+              <details>
+                <summary className="cursor-pointer py-2 text-sm">Transfer details</summary>
+                {transfer.files.map((file, index) => <p className="break-words text-muted-foreground" key={index}>{file.name} · {file.received}/{file.total} chunks</p>)}
+              </details>
+            </li>;
+          })}</ul> : <p className="text-sm">No uploads in progress.</p>}
         </Panel>
       </div>} />
     <Toaster position="top-center" />

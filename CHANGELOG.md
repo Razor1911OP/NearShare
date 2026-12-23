@@ -4,6 +4,19 @@ Changes follow the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) form
 
 ## [Unreleased]
 
+## [0.4.1-preview.6]
+
+### Added
+
+- Added an instrumented Android host with a Wi-Fi and hotspot listener, LAN discovery beacons, static Join delivery, and verified copies to the Android folder selected in Storage.
+- Added procedural night dunes and a matching dawn scene for all palettes, with Full, Reduced and Off settings.
+- Added a transfer and storage gallery with contrast checks for Material and Glass.
+
+### Changed
+
+- Unified transfer and storage meters, added low and critical storage states, and moved chunk counts into transfer details.
+- Grouped completed files into a collapsible list with an aggregate count and available Save actions.
+
 ## [0.4.1-preview.5]
 
 ### Added

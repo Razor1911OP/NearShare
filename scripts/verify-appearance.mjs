@@ -7,6 +7,7 @@ import { once } from "node:events";
 import { createServer } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
 import { verifyJoinAppearance } from "./verify-join-appearance.mjs";
+import { verifyTransferGallery } from "./verify-transfer-gallery.mjs";
 
 const scratch = await mkdtemp(join(tmpdir(), "nearshare-theme-check-"));
 const pics = process.argv[2] ?? join(scratch, "screenshots");
@@ -45,7 +46,7 @@ const chrome = spawn(executable, [
 children.push(chrome);
 let socket;
 try {
-  const after = await host("palette","packages/ui/out");
+  const after = await host("palette", process.env.NEARSHARE_APPEARANCE_UI || "packages/ui/out");
   const debug = await until(async () => (await readFile(join(profile,"DevToolsActivePort"),"utf8")).split(/\r?\n/)[0], "Chrome debugger");
   const target = (await (await fetch("http://127.0.0.1:"+debug+"/json/list")).json()).find((page) => page.type === "page");
   socket = new WebSocket(target.webSocketDebuggerUrl);
@@ -90,7 +91,12 @@ try {
 
   await cdp("Runtime.enable");
   await cdp("Emulation.setEmulatedMedia",{features:[{name:"prefers-reduced-motion",value:"reduce"}]});
-  if (process.argv.includes("--join")) {
+  if (process.argv.includes("--gallery")) {
+    await viewport(360, 800);
+    await navigate(after.base + "/gallery.html", "Transfer and storage states");
+    await verifyTransferGallery({ cdp, js, until, viewport, pics });
+    assert.deepEqual(errors, []);
+  } else if (process.argv.includes("--join")) {
     await viewport(360, 640);
     await navigate(after.base + "/join", "Pair device");
     await verifyJoinAppearance({ cdp, js, until, viewport, pics });

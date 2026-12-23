@@ -1,6 +1,6 @@
 {
   "name": "nearshare",
-  "version": "0.4.1-preview.5",
+  "version": "0.4.1-preview.6",
   "private": true,
   "packageManager": "pnpm@11.25.0",
   "engines": {

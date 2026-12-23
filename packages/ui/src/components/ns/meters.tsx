@@ -1,5 +1,5 @@
 import { cn } from "@/lib/utils";
-import { motion } from "framer-motion";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 
 export function SignalBars({ value, className }: { value: number; className?: string }) {
   const bars = [0.25, 0.5, 0.75, 1];
@@ -19,59 +19,31 @@ export function SignalBars({ value, className }: { value: number; className?: st
   );
 }
 
-export function ProgressRing({
-  value,
-  size = 96,
-  stroke = 8,
-  label,
-  sub,
-}: {
-  value: number;
-  size?: number;
-  stroke?: number;
+export function ProgressBar({ value, label = "Transfer progress", valueText, tone = "primary", motion = "still" }: {
+  value?: number;
   label?: string;
-  sub?: string;
+  valueText?: string;
+  tone?: "primary" | "warning" | "critical";
+  motion?: "still" | "moving" | "paused";
 }) {
-  const r = (size - stroke) / 2;
-  const c = 2 * Math.PI * r;
-  return (
-    <div className="relative grid place-items-center" style={{ width: size, height: size }}>
-      <svg
-        width={size}
-        height={size}
-        className="-rotate-90"
-        role="img"
-        aria-label={`${Math.round(value * 100)}%`}
-      >
-        <circle
-          cx={size / 2}
-          cy={size / 2}
-          r={r}
-          strokeWidth={stroke}
-          className="stroke-border fill-none"
-        />
-        <motion.circle
-          cx={size / 2}
-          cy={size / 2}
-          r={r}
-          strokeWidth={stroke}
-          strokeLinecap="round"
-          className="fill-none stroke-primary"
-          style={{ strokeDasharray: c }}
-          animate={{ strokeDashoffset: c * (1 - value) }}
-          transition={{ type: "spring", stiffness: 90, damping: 22 }}
-        />
-      </svg>
-      <div className="absolute text-center">
-        <div className="text-numeric text-lg font-semibold">
-          {label ?? `${Math.round(value * 100)}%`}
-        </div>
-        {sub && <div className="text-[0.65rem] text-muted-foreground">{sub}</div>}
-      </div>
-    </div>
-  );
-}
+  const target = value === undefined ? undefined : Math.max(0, Math.min(1, value));
+  const [shown, setShown] = useState({ target, valueText });
+  const lastPaint = useRef(0);
+  useEffect(() => {
+    const paint = () => {
+      lastPaint.current = performance.now();
+      setShown({ target, valueText });
+    };
+    const wait = motion === "moving" ? Math.max(0, 100 - (performance.now() - lastPaint.current)) : 0;
+    const timer = window.setTimeout(paint, wait);
+    return () => window.clearTimeout(timer);
+  }, [target, valueText, motion]);
 
-export function ProgressBar({ value }: { value: number }) {
-  return <progress className="transfer-progress" aria-label="Transfer progress" max={1} value={Math.min(1, Math.max(0, value))} />;
+  const waiting = value === undefined;
+  return <span className="ns-meter" role="progressbar" aria-label={label}
+    aria-valuenow={waiting ? undefined : Math.round((shown.target ?? 0) * 100)}
+    aria-valuetext={waiting ? valueText : shown.valueText} data-tone={tone}
+    data-motion={waiting ? "waiting" : motion}>
+    <span className="ns-meter-fill" style={{ "--progress": shown.target ?? 0 } as CSSProperties} />
+  </span>;
 }

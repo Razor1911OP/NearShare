@@ -399,7 +399,13 @@ fastify.get("/api/admin/state", async () => ({
   transfers: [...resumableSessions.values()].filter((session) => session.status === "active")
     .slice(-50).map((session) => ({
       id: session.uploadId, sender: session.senderName, updatedAt: session.updatedAt,
-      files: session.files.map((file) => ({ name: file.originalName, received: file.uploadedChunks.size, total: file.totalChunks })),
+      files: session.files.map((file) => ({
+        name: file.originalName,
+        received: file.uploadedChunks.size,
+        total: file.totalChunks,
+        bytes: file.bytes,
+        receivedBytes: [...file.uploadedChunks].reduce((bytes, index) => bytes + expectedChunkBytes(file, session.chunkSize, index), 0),
+      })),
     })),
 }));
 fastify.get("/api/admin/logs", async () => ({ entries: pairing.audit }));

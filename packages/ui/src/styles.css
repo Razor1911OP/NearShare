@@ -410,7 +410,6 @@
   text-align: left;
   font-size: .875rem;
 }
-.transfer-progress { width: 100%; accent-color: var(--primary); }
 .pairing-field:focus-within { outline: 2px solid var(--ring); outline-offset: 1px; }
 html { scrollbar-gutter: stable; scroll-padding-block: 4rem 9rem; }
 
@@ -605,7 +604,6 @@ details[open] > .pair-disclosure svg { transform: rotate(180deg); }
   .ns-status,.ns-status-text,dialog[open],.ns-pop,details[open]>:not(summary),.send-drop-overlay,.ns-content>main>.surface-panel {animation:ns-up .24s ease-out}
   .ns-pages>div:not([hidden]), .ns-pages>section {animation:ns-slide .25s cubic-bezier(.22,.78,.2,1)}
   .ns-check,.ns-status[data-status=connected]::before,[data-sonner-toast] [data-icon] {animation:ns-check .34s ease-out}
-  .transfer-progress::-webkit-progress-value {transition:width .18s linear}
   .send-tile, .ns-file {transition:background .16s, transform .16s,border-color .16s}
   .send-tile:hover {transform:translateY(-2px)}
   button:not(:disabled):active {scale:.98}
@@ -988,10 +986,56 @@ details[open] > .pair-disclosure svg { transform: rotate(180deg); }
 }
 .ns-active-transfer .ns-transfer-toggle { display: flex; width: 100%; cursor: pointer; align-items: center; text-align: start; gap: 10px; min-height: 48px; }
 .ns-active-transfer .ns-transfer-toggle[aria-expanded=true] > svg { transform: rotate(180deg); }
-.ns-transfer-track { position: relative; height: 10px; overflow: hidden; border-radius: 99px; background: var(--surface-sunken); border: 1px solid var(--tone-outline); }
-.ns-transfer-fill { position: absolute; inset: 0; transform-origin: left; transform: scaleX(var(--progress,0)); transition: transform 160ms linear; background: var(--primary); }
-:root[data-style="glass"] .ns-transfer-fill { background: linear-gradient(0deg, var(--primary), color-mix(in srgb, var(--primary) 94%, white)); box-shadow: inset 0 1px 0 rgb(255 255 255 / 33%); }
-.ns-transfer-track[data-pending="true"] .ns-transfer-fill { transform: translateX(0) scaleX(.32); animation: ns-transfer-wait 1.4s ease-in-out infinite alternate; }
+.ns-meter {
+  --meter-track: color-mix(in oklab, var(--surface-sunken) 95%, var(--border));
+  --meter-fill: color-mix(in oklab, var(--primary) 86%, var(--foreground));
+  --meter-edge: color-mix(in oklab, var(--meter-fill) 79%, var(--palette-tertiary));
+  position: relative;
+  display: block;
+  height: 12px;
+  overflow: hidden;
+  border-radius: 99px;
+  background: var(--meter-track);
+  border: 1px solid var(--tone-outline);
+}
+.ns-meter[data-tone="warning"] { --meter-fill: color-mix(in oklab, var(--signal) 60%, var(--foreground)); }
+.ns-meter[data-tone="critical"] { --meter-fill: color-mix(in oklab, var(--destructive) 87%, var(--foreground)); }
+.ns-meter:is([data-tone="warning"], [data-tone="critical"]) { --meter-edge: var(--meter-fill); }
+.ns-meter-fill {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  transform: scaleX(var(--progress, 0));
+  transform-origin: left;
+  transition: transform 160ms linear;
+  background: var(--meter-fill);
+}
+:root[data-style="glass"] .ns-meter-fill {
+  background: linear-gradient(100deg, var(--meter-fill), var(--meter-edge));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 30%);
+}
+.ns-meter[data-motion="paused"] .ns-meter-fill {
+  background: repeating-linear-gradient(120deg, var(--meter-fill) 0 6px,
+    color-mix(in oklab, var(--meter-fill) 84%, var(--meter-track)) 6px 10px);
+}
+.ns-meter[data-motion="waiting"] .ns-meter-fill {
+  transform: translateX(0) scaleX(.32);
+  animation: ns-transfer-wait 1.4s ease-in-out infinite alternate;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ns-meter[data-motion="moving"] .ns-meter-fill::after {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, transparent 30%, rgb(255 255 255 / 17%) 50%, transparent 70%);
+    content: "";
+    animation: meter-sheen 2.2s linear infinite;
+  }
+}
+@keyframes meter-sheen { from { transform: translateX(-90%); } to { transform: translateX(90%); } }
+@media (forced-colors: active) {
+  .ns-meter { forced-color-adjust: none; border-color: CanvasText; background: Canvas; }
+  :root .ns-meter .ns-meter-fill { background: Highlight; box-shadow: none; }
+}
 @keyframes ns-transfer-wait { to { transform: translateX(68%) scaleX(.32) } }
 .ns-send-progress .send-choices, .ns-send-progress .send-drop-zone { display: none; }
 @media (max-width: 47.99rem) {
@@ -1042,7 +1086,7 @@ details[open] > .pair-disclosure svg { transform: rotate(180deg); }
   html:not(.ns-windows)[data-keyboard-open="true"] .app-workspace .send-bar { left: 12px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .workspace-nav[data-pill-ready="true"] .ns-section-pill, .ns-transfer-fill { transition: none; animation: none !important; }
+  .workspace-nav[data-pill-ready="true"] .ns-section-pill, .ns-meter-fill { transition: none; animation: none !important; }
   .workspace-nav svg { transition: none; }
 }
 
