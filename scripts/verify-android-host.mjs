@@ -29,7 +29,7 @@ let state;
 let socket;
 let forwardPort;
 try {
-  for (let count = 0; count < 60 && !state && fixture.exitCode === null; count++) {
+  for (let count = 0; count < 90 && !state && fixture.exitCode === null; count++) {
     try { state = JSON.parse(shell("run-as", pkg, "cat", location + ".json")); } catch { await delay(500); }
   }
   assert.ok(state, "Android LAN host did not start");

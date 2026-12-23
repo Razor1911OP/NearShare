@@ -12,4 +12,6 @@ Material Color Utilities offers Tonal Spot, Vibrant and Expressive schemes. The 
 
 The procedural dune scene shares the selected palette. Dark mode uses a star field and slow accent haze, and light mode uses a paler dawn sky and stronger tonal contours. Reduced effects use a static scene. Off and high contrast use the tonal page background.
 
+The wave layers translate across repeated vector tiles. Full effects and the flowing-wave preference enable them. Scrolling and app backgrounding pause the compositor animations. On coarse-pointer layouts, scrolling panels use tonal surfaces with reduced blur.
+
 Transfer and storage meters share one progress component. Material uses a solid fill. Glass uses a tonal gradient and inner highlight. Paused, verifying and failed states use texture, motion or text as well as color. Reduced motion disables the animated indicators. Storage warns below 15% free and uses the critical treatment below 5% or when a known incoming transfer exceeds available space.

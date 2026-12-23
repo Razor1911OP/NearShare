@@ -4,6 +4,16 @@ Changes follow the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) form
 
 ## [Unreleased]
 
+## [0.4.1-preview.7]
+
+### Added
+
+- Integrated the Android LAN engine with the Devices page through a native start, status and stop bridge. The normal APK keeps the Host card gated.
+- Added compositor-driven waves, a motion preference, and automatic pauses during scrolling and when the app is hidden.
+- Added host transfer progress, speed, ETA, stall and sender-disconnect states to the shared connection.
+- Added stable device names, optional name packs, renaming and an offline roster.
+- Added guarded partial-transfer cleanup, retention settings, and cleanup history for hosts and native clients. Auto-clean is opt-in.
+
 ## [0.4.1-preview.6]
 
 ### Added

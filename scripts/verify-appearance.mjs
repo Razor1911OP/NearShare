@@ -8,6 +8,7 @@ import { createServer } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
 import { verifyJoinAppearance } from "./verify-join-appearance.mjs";
 import { verifyTransferGallery } from "./verify-transfer-gallery.mjs";
+import { verifyMotion } from "./verify-motion.mjs";
 
 const scratch = await mkdtemp(join(tmpdir(), "nearshare-theme-check-"));
 const pics = process.argv[2] ?? join(scratch, "screenshots");
@@ -91,7 +92,12 @@ try {
 
   await cdp("Runtime.enable");
   await cdp("Emulation.setEmulatedMedia",{features:[{name:"prefers-reduced-motion",value:"reduce"}]});
-  if (process.argv.includes("--gallery")) {
+  if (process.argv.includes("--motion")) {
+    await viewport(1280, 800, false);
+    await cdp("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] });
+    await navigate(after.base + "/join", "Pair device");
+    await verifyMotion({ cdp, js, until, pics, baseline: process.argv.includes("--baseline"), socket });
+  } else if (process.argv.includes("--gallery")) {
     await viewport(360, 800);
     await navigate(after.base + "/gallery.html", "Transfer and storage states");
     await verifyTransferGallery({ cdp, js, until, viewport, pics });

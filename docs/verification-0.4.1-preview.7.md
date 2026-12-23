@@ -1,0 +1,16 @@
+# NearShare 0.4.1-preview.7 local verification
+
+The Windows installer is unsigned and the Android APK is debug-signed. This preview was built locally. It adds no dependencies. Android's existing Kotlin, Ktor, Tink and WebView pairing components are included in the app's main build. [Android hosting and test commands](android-hosting.md)
+
+| Area | Implementation and verification |
+| --- | --- |
+| Android host | The Android 16 emulator started the native foreground host from Devices, displayed loopback admin state and the pairing QR, and stopped from the same page. A separate Private Direct run resumed and verified **16 MiB + 17 bytes** in the selected Android folder through ADB forwarding. The normal APK passed the closed-gate check, and release Java compilation passed. |
+| Windows package | The unpacked application from the installer build started and stopped hosting from Devices on Windows. All **22** reference checks and **10** applicable Kotlin wire checks passed. |
+| Animation and scrolling | Stars render only when their inputs change. Flowing tile layers animate via compositor transforms, pause during scrolling and while hidden, and respect effects and battery preferences. Android requests the highest same-resolution refresh rate when power saver is off. Windows reported a 144 Hz display. Actual app rendering cadence on that display is pending. [Android frame-rate documentation](https://developer.android.com/media/optimize/performance/frame-rate) |
+| Transfer progress | The host emits scoped WebSocket snapshots. Devices, active transfers, the inbox and History use the same store. Both engines passed the integration test for acknowledged bytes, the ten-second stall, sender disconnect, pause, and recipient isolation. Space preflight remains in the upload and native receive paths. |
+| Device names | The original 64-name Heroic pack is optional. Alternate packs and renaming preserve device IDs, and the roster groups offline devices. Tests check uniqueness, suffixes, rejoining, persisted renames and offline expiry. [Marvel character index](https://www.marvel.com/characters) · [DC character index](https://www.dc.com/characters) |
+| Cleanup | Hosts and native clients expose cleanup with an explicit automatic-cleanup opt-in. Only recognised managed partials are eligible. Tests check retention with a simulated clock and verify that recent, completed, unowned and user files remain. Cleanup history shows the bytes removed. |
+
+The verification ZIP contains the Chrome headless before-and-after traces and 96 gallery screenshots. On the 1280 × 800 scroll sample, both runs captured 97 frames with a 16.7 ms median interval. The p95 interval was 16.7 ms before and 16.8 ms after, with zero observed long tasks in either run. The test also confirmed movement with waves enabled and zero wave animations with the checkbox switched off. The lowest rendered meter contrast passed 3:1 in all 48 theme combinations.
+
+Pending physical-device checks include Android hotspot and screen-off hosting, the 10 GiB live transfer, hardware frame traces on both 60 Hz and high-refresh displays, Android battery measurements, and actual reclamation of an 8 GiB partial. Legacy partials without a NearShare ownership marker are preserved. Cleanup expiry notices appear in Storage. System notifications ahead of deletion remain open.

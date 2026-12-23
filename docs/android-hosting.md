@@ -1,13 +1,13 @@
 # Android hosting
 
-The APK opens as a client. Android instrumentation can start the debug Kotlin host on IPv4 Wi-Fi or hotspot interfaces. Administration stays on loopback. The Host card remains hidden while physical-device conformance is pending.
+The Android APK includes the Kotlin host and its foreground service. The normal APK opens as a client while physical-device conformance is pending. An opt-in Android test build enables the native Devices control. The LAN listener serves Join, and administration stays on loopback.
 
 | Phase | Status |
 | --- | --- |
 | A · Wire contract | The existing [protocol](protocol-v2.md) documents the reference wire format. A lifecycle adapter now runs the HTTP and WebSocket suite and large-transfer runner against candidate engines. Fastify still runs the on-disk migration checks. |
 | B · Kotlin engine | The Ktor fixture provides health, local admin authorization, QR, expiring invitations, approvals, revocation, authenticated WebSocket presence, Direct ranges and Private HTTP and WebSocket records. The store verifies completed files and recovers acknowledged ranges and history after restart. The loopback JVM runner verifies the existing wire protocol. |
 | C · Android service | The debug service binds the selected local Wi-Fi and hotspot IPv4 adapters plus loopback. It serves the static Join app, advertises its bound port, and offers a foreground notification with Stop. CPU and Wi-Fi locks cover active transfer work. Private pairing uses a WebView-backed isolated OPAQUE provider. |
-| D · Inbox and Devices | The Android picker retains read/write access to the chosen folder. Hosting stages resumable files in app storage and publishes a second verified copy to the transfer's pinned folder. Physical hotspot testing, the public Android Host card and remembered devices remain pending. |
+| D · Inbox and Devices | The picker retains read/write access to the chosen folder. Android hosting stages resumable files privately and publishes a verified copy to the pinned folder. An app-only bridge starts or stops the foreground service and shows the invitation, approvals and inbox on Devices. The public Host card remains gated. Stable device names survive restart and fresh pairing. |
 
 ## Isolated dependencies
 
@@ -38,6 +38,16 @@ Use JDK 21 for the candidate. The JVM adapter operates on temporary local fixtur
 The Android LAN test checks separate listeners, loopback-only administration, the Join export and self-pairing protection. With both debug APKs installed, `node scripts/verify-android-host.mjs <serial> --screen-off` uses ADB for local admin and connects for the transfer over the phone's advertised network address. Start with Wi-Fi or Android's system hotspot already enabled. The default export is `/sdcard/Download/NearShare`. Pass `--inbox=/sdcard/Documents/YourFolder` for a folder chosen in Android Storage. The test creates a named fixture and leaves its verified copy available in the selected folder. Changing networks requires restarting the debug host.
 
 For an isolated Android emulator, `node scripts/verify-android-folder.mjs emulator-5574 NearSharePreview6` exercises the system folder picker and checks that the selection survives relaunch. The transfer script accepts `--emulator-forward` on an emulator, using an ADB tunnel for the transfer path. An emulator-forward result does not qualify as Wi-Fi or hotspot verification.
+
+For local development, both the Android export and native build must opt in to the Host card:
+
+```powershell
+pnpm mobile:sync android --host-preview
+.\packages\mobile\android\gradlew.bat -p packages/mobile/android :app:assembleDebug '-PnearshareHostPreview=true'
+node scripts/verify-android-host-ui.mjs emulator-5574
+```
+
+Use `pnpm mobile:sync android` and omit the Gradle property when building the normal APK. Run the same emulator script with `--gated` to check both the UI and the native gate. The APK's LAN browser pages always use the client Join route.
 
 ## Gate for showing Host on Android
 
